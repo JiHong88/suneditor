@@ -260,7 +260,7 @@ export async function OnKeyUp_wysiwyg(fc, e) {
 					// Timer as a "first press" flag — next keydown within the same tick clears and toggles to "remove" mode (repeat mode toggle)
 					this.__retainTimer = _w.setTimeout(() => {
 						this.__retainTimer = null;
-					}, 0);
+					}, 300);
 					this._retainStyleNodes(formatEl, _styleNodes.value);
 				}
 			} else {
@@ -270,6 +270,9 @@ export async function OnKeyUp_wysiwyg(fc, e) {
 		} else {
 			this._clearRetainStyleNodes(formatEl);
 		}
+	} else {
+		if (this.__retainTimer) _w.clearTimeout(this.__retainTimer);
+		this.__retainTimer = null;
 	}
 
 	// document type
