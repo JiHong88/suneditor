@@ -84,6 +84,12 @@ export const A = {
 	 * @returns {Action}
 	 */
 	delFormatRemoveAndMove: (container, formatEl) => ({ t: 'del.format.removeAndMove', p: { container, formatEl } }),
+	/**
+	 * @description Removes a text style element whose last character Backspace/Delete deletes (see `getEmptiedTextStyle`).
+	 * @param {Element} el - The emptied text style element
+	 * @returns {Action}
+	 */
+	delTextStyleRemove: (el) => ({ t: 'del.textStyle.remove', p: { el } }),
 
 	// === backspace ===
 	/**

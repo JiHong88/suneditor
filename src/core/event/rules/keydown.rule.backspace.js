@@ -13,6 +13,7 @@ import {
 	isEdgeBreakCaret,
 	getEmptyLineMergeTarget,
 	getAdjacentLine,
+	getEmptiedTextStyle,
 } from '../effects/ruleHelpers';
 import { A } from '../actions';
 
@@ -175,6 +176,15 @@ export function reduceBackspaceDown(actions, ports, ctx) {
 	if (isUneditableNode(ports, range, true)) {
 		actions.push(A.preventStop());
 		return true;
+	}
+
+	const emptiedStyle = !selectRange && !ctx.ctrl && !ctx.alt && getEmptiedTextStyle(ports, range, formatEl, 'front');
+	if (emptiedStyle) {
+		actions.push(A.preventStop());
+		actions.push(A.delTextStyleRemove(emptiedStyle));
+		actions.push(A.historyPush(true));
+		actions.push(A.caretScrollTo(range));
+		return false;
 	}
 
 	// format attributes

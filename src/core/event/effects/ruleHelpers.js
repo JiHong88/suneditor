@@ -9,11 +9,12 @@
  * 2. Return values for rule conditional logic
  *
  * Categories:
- * - QUERY (safe): `isUneditableNode` - reads DOM only
+ * - QUERY (safe): `isUneditableNode`, `getEmptiedTextStyle` - reads DOM only
  * - COMMAND (side effect): `hardDelete`, `cleanRemovedTags` - modifies DOM + returns status
  */
 
 import { dom } from '../../../helper';
+import { zeroWidthSpaceCode } from '../../../helper/unicode';
 
 /**
  * @typedef {import('../ports').EventReducerPorts} EventPorts
@@ -277,6 +278,95 @@ function getEmptyLineMergeTarget(format, formatEl, edge) {
 }
 
 /**
+ * @description The text style element (`<u>`, `<strong>`, `<span style>`, ...) whose only visible character a collapsed Backspace/Delete deletes, or `null`.
+ * @param {EventPorts} ports - Reducer ports
+ * @param {Range} range - Collapsed range
+ * @param {HTMLElement} formatEl - The caret's `line` element
+ * @param {'front'|'end'} edge - `front` for Backspace, `end` for Delete
+ * @returns {?HTMLElement} The outermost text style element left empty, or `null`
+ */
+function getEmptiedTextStyle(ports, range, formatEl, edge) {
+	const sc = range.startContainer;
+	if (sc.nodeType !== 3 || !formatEl) return null;
+
+	const isFrontEdge = edge === 'front';
+	const data = /** @type {Text} */ (sc).data;
+
+	let i = range.startOffset;
+	let target = /** @type {Text} */ (sc);
+	if (isFrontEdge) {
+		while (i > 0 && data.charCodeAt(i - 1) === zeroWidthSpaceCode) i--;
+		if (i === 0) target = getAdjacentText(sc, formatEl, isFrontEdge);
+	} else {
+		while (i < data.length && data.charCodeAt(i) === zeroWidthSpaceCode) i++;
+		if (i === data.length) target = getAdjacentText(sc, formatEl, isFrontEdge);
+	}
+
+	if (!target || !isSingleCodePoint(target.data)) return null;
+
+	let emptied = null;
+	let node = /** @type {Node} */ (target);
+	let parent = node.parentElement;
+	while (
+		parent &&
+		parent !== formatEl &&
+		formatEl.contains(parent) &&
+		ports.format.isTextStyleNode(parent) &&
+		!/^SUMMARY$/i.test(parent.nodeName) && // the label of <details>, not a style
+		!ports.component.is(parent) &&
+		isOnlyContent(node)
+	) {
+		emptied = parent;
+		node = parent;
+		parent = node.parentElement;
+	}
+
+	return emptied;
+}
+
+/**
+ * @description The nearest text in `line` before (`front`) or after `node`, skipping zero-width text.
+ * - `null` when an element (`<br>`, component, ...) comes first: the key does not delete a character there.
+ * @param {Node} node - Start node
+ * @param {HTMLElement} line - The `line` element (search ceiling)
+ * @param {boolean} front - Search backward
+ * @returns {?Text}
+ */
+function getAdjacentText(node, line, front) {
+	let n = node;
+	while ((n = front ? dom.query.getPreviousDeepestNode(n, line) : dom.query.getNextDeepestNode(n, line))) {
+		if (n.nodeType !== 3) return null;
+		if (!dom.check.isZeroWidth(n.textContent)) return /** @type {Text} */ (n);
+	}
+	return null;
+}
+
+/**
+ * @description Whether `text` holds exactly one code point, ignoring zero-width spaces.
+ * @param {string} text
+ * @returns {boolean}
+ */
+function isSingleCodePoint(text) {
+	let count = 0;
+	for (const ch of text) {
+		if (ch.charCodeAt(0) !== zeroWidthSpaceCode && ++count > 1) return false;
+	}
+	return count === 1;
+}
+
+/**
+ * @description Whether `node` is the only content of its parent (its siblings are zero-width text).
+ * @param {Node} node
+ * @returns {boolean}
+ */
+function isOnlyContent(node) {
+	for (let s = node.parentNode.firstChild; s; s = s.nextSibling) {
+		if (s !== node && (s.nodeType !== 3 || !dom.check.isZeroWidth(s.textContent))) return false;
+	}
+	return true;
+}
+
+/**
  * @description The nested list a list-cell Backspace/Delete would lift, or `null` when there is none.
  * - The rules gate their list branch on it so the branch can't claim the key with nothing to do.
  * @param {HTMLElement} formatEl - The caret's list cell
@@ -306,4 +396,5 @@ export {
 	getAdjacentLine,
 	getEmptyLineMergeTarget,
 	getNestedListTarget,
+	getEmptiedTextStyle,
 };

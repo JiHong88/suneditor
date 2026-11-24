@@ -12,6 +12,7 @@ import {
 	getEmptyLineMergeTarget,
 	getNestedListTarget,
 	getAdjacentElement,
+	getEmptiedTextStyle,
 } from '../effects/ruleHelpers';
 import { A } from '../actions';
 
@@ -113,6 +114,14 @@ export function reduceDeleteDown(actions, ports, ctx) {
 	if (isUneditableNode(ports, range, false)) {
 		actions.push(A.preventStop());
 		return true;
+	}
+
+	const emptiedStyle = !selectRange && !ctx.ctrl && !ctx.alt && getEmptiedTextStyle(ports, range, formatEl, 'end');
+	if (emptiedStyle) {
+		actions.push(A.preventStop());
+		actions.push(A.delTextStyleRemove(emptiedStyle));
+		actions.push(A.historyPush(true));
+		return false;
 	}
 
 	// component

@@ -1,6 +1,12 @@
 const zwsp = 8203;
 
 /**
++ * @description Unicode code point for `ZERO WIDTH SPACE` (`U+200B`)
++ * @type {number}
++ */
+export const zeroWidthSpaceCode = 0x200b;
+
+/**
  * @description Unicode Character `ZERO WIDTH SPACE` (`\u200B`)
  * @type {string}
  */
@@ -34,6 +40,7 @@ export function escapeStringRegexp(string) {
 }
 
 const unicode = {
+	zeroWidthSpaceCode,
 	zeroWidthSpace,
 	zeroWidthRegExp,
 	onlyZeroWidthRegExp,

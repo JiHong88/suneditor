@@ -40,6 +40,7 @@ import { useEnterFromBeforeInput } from './reducers/keydown.reducer';
  * @property {(...args: Parameters<Format['removeBlock']>) => ReturnType<Format['removeBlock']>} removeBlock
  * @property {(...args: Parameters<Format['addLine']>) => ReturnType<Format['addLine']>} addLine
  * @property {(...args: Parameters<Format['addLineAfter']>) => ReturnType<Format['addLineAfter']>} addLineAfter
+ * @property {(...args: Parameters<Format['isTextStyleNode']>) => ReturnType<Format['isTextStyleNode']>} isTextStyleNode
  */
 
 /**
@@ -131,6 +132,7 @@ export function makePorts(inst, { _styleNodes }) {
 			removeBlock: (n, p) => format.removeBlock(n, p),
 			addLine: (el, nextOrTag) => format.addLine(el, nextOrTag),
 			addLineAfter: (el) => format.addLineAfter(el),
+			isTextStyleNode: (n) => format.isTextStyleNode(n),
 		},
 
 		listFormat: {

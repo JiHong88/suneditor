@@ -34,6 +34,36 @@ export default {
 		}
 	},
 
+	/** @action delTextStyleRemove */
+	'del.textStyle.remove': ({ ports }, { el }) => {
+		const prev = el.previousSibling;
+		const next = el.nextSibling;
+
+		// typing continues in the preceding text (its style), else in the following text
+		const prevText = getStyledEdgeText(ports, prev, true);
+		const nextText = !prevText && getStyledEdgeText(ports, next, false);
+		if (prevText || nextText) {
+			dom.utils.removeItem(el);
+			if (prevText) caretToNodeEnd(ports, prevText);
+			else ports.selection.setRange(nextText, 0, nextText, 0);
+			return;
+		}
+
+		const rowStart = !prev || dom.check.isBreak(prev);
+		const rowEnd = !next || dom.check.isBreak(next) || ports.format.isLine(next) || ports.format.isBlock(next);
+		if (rowStart && rowEnd && dom.check.isBreak(next)) {
+			dom.utils.removeItem(el);
+			ports.selection.setRange(next, 0, next, 0);
+			return;
+		}
+
+		const filler =
+			rowStart && rowEnd ? dom.utils.createElement('BR') : dom.utils.createTextNode(unicode.zeroWidthSpace);
+		el.parentNode.replaceChild(filler, el);
+		const offset = filler.nodeType === 3 ? 1 : 0;
+		ports.selection.setRange(filler, offset, filler, offset);
+	},
+
 	/** [backspace]  */
 
 	/** @action backspaceBrLineStrip — extract first line from brLine (PRE) */
@@ -783,6 +813,27 @@ export default {
 function caretToLineEdge(ports, line, toEnd) {
 	const offset = toEnd ? line.childNodes.length : 0;
 	ports.selection.setRange(line, offset, line, offset);
+}
+
+/**
+ * @description The text at the end (`toEnd`) or start of `node`, descending only into text style elements
+ * @param {import('../ports').EventReducerPorts} ports
+ * @param {?Node} node
+ * @param {boolean} toEnd
+ * @returns {?Text}
+ */
+function getStyledEdgeText(ports, node, toEnd) {
+	let n = node;
+	while (
+		n?.nodeType === 1 &&
+		ports.format.isTextStyleNode(n) &&
+		!dom.check.isAnchor(n) &&
+		!dom.check.isNonEditable(n) &&
+		!ports.component.is(n)
+	) {
+		n = toEnd ? n.lastChild : n.firstChild;
+	}
+	return n?.nodeType === 3 ? /** @type {Text} */ (n) : null;
 }
 
 /**
