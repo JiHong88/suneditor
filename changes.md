@@ -47,3 +47,4 @@
 ### change
 
 - Removed rounded corners from file previews and thumbnails, and clicking a folder during a `searchUrl` search without `searchInFolder` now shows the whole folder (instead of filtering it by name), keeping the results under "Search results" (`Browser`)
+- Fixed links and images whose URL has parentheses (`Foo_(bar)`) being cut at the first `)` when switching back from Markdown View (`markdown`)
