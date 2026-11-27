@@ -218,6 +218,11 @@ describe('markdown helper', () => {
 			expect(markdownToHtml('[a [b](u)')).toBe('<p>[a <a href="u">b</a></p>');
 		});
 
+		it('should keep balanced parentheses in link and image destinations', () => {
+			expect(markdownToHtml('[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))')).toBe('<p><a href="https://en.wikipedia.org/wiki/Mercury_(planet)">Mercury</a></p>');
+			expect(markdownToHtml('![x](Foo_(1).jpg)')).toBe('<p><img src="Foo_(1).jpg" alt="x"></p>');
+		});
+
 		it('should convert images', () => {
 			expect(markdownToHtml('![alt](src.png)')).toBe('<p><img src="src.png" alt="alt"></p>');
 			expect(markdownToHtml('![a [b] c](s)')).toBe('<p><img src="s" alt="a [b] c"></p>');
