@@ -93,7 +93,7 @@ const DEFAULT_UNIT_MAP = {
  * @property {string} [sizeUnit='px'] - The unit for the font size.
  * - Accepted values include: `'px'`, `'pt'`, `'em'`, `'rem'`, `'vw'`, `'vh'`, `'%'` or `'text'`.
  * - If `'text'` is used, a text-based font size list is applied.
- * @property {boolean} [showDefaultSizeLabel=true] - Determines whether the default size label is displayed in the dropdown menu.
+ * @property {boolean} [showDefaultSizeLabel=false] - Shows the "Default" label instead of the size text on the default size item of the dropdown menu.
  * @property {boolean} [showIncDecControls] - When `true`, displays increase and decrease buttons for font size adjustments.
  * - Defaults to `false`. Always `false` when `sizeUnit` is `'text'` (ignored).
  * @property {boolean} [disableInput] - When `true`, disables the direct font size input box.
@@ -120,6 +120,11 @@ class FontSize extends PluginInput {
 	static className = 'se-btn-select se-btn-input se-btn-tool-font-size';
 
 	#disableInput;
+	/**
+	 * @description Last size applied by `toolbarInput`; cleared whenever the input value is synced (`#setSize`) or a size is applied elsewhere.
+	 * @type {?{target: HTMLInputElement, size: string}}
+	 */
+	#liveSize = null;
 
 	/**
 	 * @constructor
@@ -136,7 +141,7 @@ class FontSize extends PluginInput {
 			: pluginOptions.sizeUnit || this.$.options.get('fontSizeUnits')[0];
 
 		const unitMap = this.unitMap[this.sizeUnit || 'text'];
-		const menu = CreateHTML(this.$, unitMap, this.sizeUnit, pluginOptions.showDefaultSizeLabel);
+		const menu = CreateHTML(this.$, unitMap, this.sizeUnit, !!pluginOptions.showDefaultSizeLabel);
 
 		// plugin basic properties
 		const showIncDec = this.sizeUnit ? (pluginOptions.showIncDecControls ?? false) : false;
@@ -203,8 +208,6 @@ class FontSize extends PluginInput {
 		// members
 		this.currentSize = '';
 		this.sizeList = menu.querySelectorAll('li button');
-		this.hasInputFocus = false;
-		this.isInputActive = false; // input target event
 		this.#disableInput = disableInput;
 
 		// init
@@ -244,38 +247,37 @@ class FontSize extends PluginInput {
 			return;
 		}
 
-		if (!/^(ArrowUp|ArrowDown|Enter)$/.test(keyCode)) return;
+		if (!/^(ArrowUp|ArrowDown)$/.test(keyCode)) return;
 
 		const { value, unit } = this.#getSize(target);
 		if (!value) return;
 
-		const numValue = numbers.get(value);
+		const numValue = Number(value);
 		const unitMap = this.unitMap[unit];
 		let changeValue = numValue;
 		switch (keyCode) {
 			case 'ArrowUp': //up
-				changeValue += unitMap.inc;
+				changeValue = StepSize(numValue, unitMap.inc);
 				if (changeValue > unitMap.max) changeValue = numValue;
 				break;
 			case 'ArrowDown': //down
-				changeValue -= unitMap.inc;
+				changeValue = StepSize(numValue, -unitMap.inc);
 				if (changeValue < unitMap.min) changeValue = numValue;
 		}
 
 		event.preventDefault();
 
-		try {
-			this.isInputActive = true;
-			const size = this.#setSize(target, changeValue + unit);
-			if (this.#disableInput) return;
+		const size = this.#setSize(target, changeValue + unit);
+		const newNode = dom.utils.createElement('SPAN', { style: 'font-size: ' + size + ';' });
+		this.$.inline.apply(newNode, { stylesToModify: ['font-size'], nodesToRemove: null, strictRemove: null });
+	}
 
-			const newNode = dom.utils.createElement('SPAN', { style: 'font-size: ' + size + ';' });
-			this.$.inline.apply(newNode, { stylesToModify: ['font-size'], nodesToRemove: null, strictRemove: null });
-
-			if (!keyCodeMap.isEnter(keyCode)) target.focus();
-		} finally {
-			this.isInputActive = false;
-		}
+	/**
+	 * @override
+	 * @type {PluginInput['toolbarInput']}
+	 */
+	toolbarInput({ target, value, event }) {
+		this.#applyInputSize(target, value, event, true);
 	}
 
 	/**
@@ -283,24 +285,37 @@ class FontSize extends PluginInput {
 	 * @type {PluginInput['toolbarInputChange']}
 	 */
 	toolbarInputChange({ target, value: changeValue, event }) {
+		this.#applyInputSize(/** @type {HTMLInputElement} */ (target), changeValue, event, false);
+	}
+
+	/**
+	 * @param {HTMLInputElement} target
+	 * @param {string} changeValue
+	 * @param {Event} event
+	 * @param {boolean} live
+	 */
+	#applyInputSize(target, changeValue, event, live) {
 		if (this.#disableInput) return;
 
+		const { value: parsedValue, unit } = this.#getSize(changeValue);
+		if (!Number.isFinite(parsedValue)) return;
+
+		const { max, min } = this.unitMap[unit];
+		if (live && (parsedValue < min || parsedValue > max)) return;
+
+		const value = parsedValue > max ? max : parsedValue < min ? min : parsedValue;
+		const size = value + unit;
+		const applied = this.#liveSize?.target === target && this.#liveSize.size === size;
+
 		try {
-			this.isInputActive = true;
+			if (!live) this.#setSize(target, size);
+			if (applied) return;
 
-			// eslint-disable-next-line prefer-const
-			let { value, unit } = this.#getSize(changeValue);
-			const { max, min } = this.unitMap[unit];
-			value = value > max ? max : value < min ? min : value;
-
-			const newNode = dom.utils.createElement('SPAN', {
-				style: 'font-size: ' + this.#setSize(target, value + unit) + ';',
-			});
+			const newNode = dom.utils.createElement('SPAN', { style: 'font-size: ' + size + ';' });
 			this.$.inline.apply(newNode, { stylesToModify: ['font-size'], nodesToRemove: null, strictRemove: null });
+			if (live) this.#liveSize = { target, size };
 		} finally {
-			this.isInputActive = false;
 			event.preventDefault();
-			this.$.focusManager.focus();
 		}
 	}
 
@@ -331,12 +346,14 @@ class FontSize extends PluginInput {
 	 * @type {PluginCommand['action']}
 	 */
 	action(target) {
+		this.#liveSize = null;
 		const commandValue = target.getAttribute('data-command');
 
 		if (commandValue === FontSize.key) {
 			const { value, unit } = this.#getSize(target);
-			let newSize = numbers.get(value) + (target.getAttribute('data-value') === 'inc' ? 1 : -1);
-			const { min, max } = this.unitMap[unit];
+			const { min, max, inc } = this.unitMap[unit];
+			const step = inc || 1;
+			let newSize = StepSize(Number(value) || 0, target.getAttribute('data-value') === 'inc' ? step : -step);
 			newSize = newSize < min ? min : newSize > max ? max : newSize;
 
 			const newNode = dom.utils.createElement('SPAN', { style: 'font-size: ' + newSize + unit + ';' });
@@ -376,13 +393,13 @@ class FontSize extends PluginInput {
 
 		const size =
 			typeof target === 'string' ? target : dom.check.isInputElement(target) ? target.value : target.textContent;
-		const splitValue = this.sizeUnit ? size.split(/(\d+)/) : [size, ''];
+		if (!this.sizeUnit) return { unit: this.sizeUnit, value: size };
 
-		let unit = (splitValue.pop() || '').trim().toLowerCase();
+		const matched = size.match(/(-?\d*\.?\d+)\s*([^\d\s.]*)\s*$/);
+		let unit = (matched?.[2] || '').toLowerCase();
 		unit = this.$.options.get('fontSizeUnits').includes(unit) ? unit : this.sizeUnit;
 
-		const tempValue = splitValue.pop();
-		const value = unit ? Number(tempValue) : tempValue;
+		const value = Number(matched?.[1]);
 
 		return {
 			unit,
@@ -397,6 +414,7 @@ class FontSize extends PluginInput {
 	 * @returns {string|number} - The applied font size.
 	 */
 	#setSize(target, value) {
+		this.#liveSize = null;
 		target = target.parentElement.querySelector('.__se__font_size');
 		if (!target) return 0;
 
@@ -436,7 +454,7 @@ function CreateHTML({ lang }, unitMap, sizeUnit, showDefaultSizeLabel) {
 			t = v = size + sizeUnit;
 		}
 
-		d = defaultSize === v ? ' default_value' : '';
+		d = defaultSize === v || (typeof size !== 'object' && defaultSize === size) ? ' default_value' : '';
 		l = d ? defaultLang || t : t;
 		list += /*html*/ `
 			<li>
@@ -449,6 +467,17 @@ function CreateHTML({ lang }, unitMap, sizeUnit, showDefaultSizeLabel) {
 	</div>`;
 
 	return dom.utils.createElement('DIV', { class: 'se-dropdown se-list-layer se-list-font-size' }, list);
+}
+
+/**
+ * @description Adds `delta` to `value` without float drift, keeping the finer of the two decimal precisions (`1.25em` + 0.1 → 1.35, `1.5em` + 0.1 → 1.6).
+ * @param {number} value - Current size
+ * @param {number} delta - Step (`unitMap.inc`, negative to decrease)
+ * @returns {number}
+ */
+function StepSize(value, delta) {
+	const decimals = (n) => (String(n).split('.')[1] || '').length;
+	return numbers.get(value + delta, Math.max(decimals(value), decimals(delta)));
 }
 
 export default FontSize;

@@ -195,6 +195,16 @@ export class PluginInput extends Base {
 
 	/**
 	 * @optional
+	 * @description Applies a live toolbar input value. The toolbar preserves focus and the editor selection.
+	 * @param {SunEditor.HookParams.ToolbarInput} params - Input event information
+	 * @returns {void}
+	 */
+	toolbarInput(params) {
+		void params;
+	}
+
+	/**
+	 * @optional
 	 * @description Executes the event function of toolbar's input tag - `keydown`.
 	 * @param {SunEditor.HookParams.ToolbarInputKeyDown} params - Input event information
 	 * @returns {void}

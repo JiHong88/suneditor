@@ -1319,8 +1319,6 @@ export function createMockThis(editor = null, customProps = {}) {
 		__selectionSyncEvent: null,
 		_inputFocus: false,
 		__inputPlugin: null,
-		__inputBlurEvent: null,
-		__inputKeyEvent: null,
 		__focusTemp: mockKernel.carrierWrapper.querySelector('.__se__focus__temp__'),
 		__retainTimer: null,
 		__eventDoc: null,

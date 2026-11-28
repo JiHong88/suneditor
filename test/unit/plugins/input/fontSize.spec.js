@@ -27,10 +27,9 @@ jest.mock('../../../../src/helper', () => ({
 		},
 	},
 	numbers: {
-		get: jest.fn().mockImplementation((val) => {
-			const num = parseFloat(val);
-			return isNaN(num) ? 0 : num;
-		}),
+		get: jest
+			.fn()
+			.mockImplementation((...args) => jest.requireActual('../../../../src/helper/numbers').get(...args)),
 		is: jest.fn().mockReturnValue(false),
 	},
 	keyCodeMap: {
@@ -580,12 +579,112 @@ describe('FontSize Plugin', () => {
 			expect(fontSize.sizeList).toBeDefined();
 		});
 
-		it('should have correct hasInputFocus initial state', () => {
-			expect(fontSize.hasInputFocus).toBe(false);
+	});
+
+	describe('Option regressions', () => {
+		const sizeTarget = (size, command, value) => ({
+			value: size,
+			focus: jest.fn(),
+			getAttribute: jest
+				.fn()
+				.mockImplementation((attr) =>
+					attr === 'data-command' ? command : attr === 'data-value' ? value : null,
+				),
+			parentElement: {
+				querySelector: jest.fn().mockReturnValue({ value: size, textContent: size }),
+			},
+		});
+		const appliedStyle = () => {
+			const { dom } = require('../../../../src/helper');
+			const spans = dom.utils.createElement.mock.calls.filter(([tag]) => tag === 'SPAN');
+			return spans[spans.length - 1]?.[1]?.style;
+		};
+		const menuHTML = () => {
+			const { dom } = require('../../../../src/helper');
+			return dom.utils.createElement.mock.calls
+				.filter(([tag, attrs]) => tag === 'DIV' && /se-list-font-size/.test(attrs?.class))
+				.pop()[2];
+		};
+
+		beforeEach(() => {
+			const { dom } = require('../../../../src/helper');
+			dom.check.isInputElement = jest.fn().mockReturnValue(false);
+			kernel.$.menu.dropdownOff = jest.fn();
 		});
 
-		it('should have correct isInputActive initial state', () => {
-			expect(fontSize.isInputActive).toBe(false);
+		it('inc/dec buttons step by unitMap.inc and keep decimal sizes (em)', () => {
+			const instance = new FontSize(kernel, { sizeUnit: 'em', showIncDecControls: true });
+
+			instance.action(sizeTarget('1.5em', 'fontSize', 'inc'));
+			expect(appliedStyle()).toBe('font-size: 1.6em;');
+
+			instance.action(sizeTarget('1em', 'fontSize', 'dec'));
+			expect(appliedStyle()).toBe('font-size: 0.9em;');
+
+			// keeps the value's own precision when it is finer than the step
+			instance.action(sizeTarget('1.25em', 'fontSize', 'inc'));
+			expect(appliedStyle()).toBe('font-size: 1.35em;');
+
+			instance.action(sizeTarget('0.75em', 'fontSize', 'dec'));
+			expect(appliedStyle()).toBe('font-size: 0.65em;');
+		});
+
+		it('inc button uses a custom unitMap.inc', () => {
+			const instance = new FontSize(kernel, {
+				sizeUnit: 'px',
+				unitMap: { px: { default: 16, inc: 2, min: 8, max: 72, list: [8, 16] } },
+			});
+
+			instance.action(sizeTarget('13px', 'fontSize', 'inc'));
+			expect(appliedStyle()).toBe('font-size: 15px;');
+		});
+
+		it('ArrowUp keeps the decimal part of the current size', () => {
+			const { keyCodeMap } = require('../../../../src/helper');
+			keyCodeMap.isSpace = jest.fn().mockReturnValue(false);
+			const instance = new FontSize(kernel, { sizeUnit: 'em', disableInput: false });
+			instance.toolbarInputKeyDown({
+				target: sizeTarget('1.5em'),
+				event: { code: 'ArrowUp', preventDefault: jest.fn() },
+			});
+			expect(appliedStyle()).toBe('font-size: 1.6em;');
+		});
+
+		it('typed decimal value is applied as-is', () => {
+			const instance = new FontSize(kernel, { sizeUnit: 'em', disableInput: false });
+			instance.toolbarInputChange({
+				target: sizeTarget('1.5em'),
+				value: '1.5',
+				event: { preventDefault: jest.fn() },
+			});
+			expect(appliedStyle()).toBe('font-size: 1.5em;');
+		});
+
+		it('on() highlights a decimal list item', () => {
+			const { dom } = require('../../../../src/helper');
+			const instance = new FontSize(kernel, { sizeUnit: 'em' });
+			const item = { getAttribute: jest.fn().mockReturnValue('0.75em') };
+			instance.sizeList = [item];
+
+			instance.on(sizeTarget('0.75em'));
+			expect(dom.utils.addClass).toHaveBeenCalledWith(item, 'active');
+		});
+
+		it('marks the numeric default size and shows the default label with showDefaultSizeLabel', () => {
+			kernel.$.lang.default = 'Default';
+			new FontSize(kernel, { sizeUnit: 'px', showDefaultSizeLabel: true });
+
+			const html = menuHTML();
+			expect(html).toMatch(/class="se-btn se-btn-list default_value" data-command="13px"[^>]*>Default</);
+		});
+
+		it('keeps the size text on the default item by default (showDefaultSizeLabel unset)', () => {
+			kernel.$.lang.default = 'Default';
+			new FontSize(kernel, { sizeUnit: 'px' });
+
+			const html = menuHTML();
+			expect(html).toMatch(/class="se-btn se-btn-list default_value" data-command="13px"[^>]*>13px</);
+			expect(html).not.toContain('>Default<');
 		});
 	});
 });

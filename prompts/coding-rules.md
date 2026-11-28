@@ -148,6 +148,26 @@ this.$.frameRoots.get(rootKey).wysiwyg; // reach through frameContext instead
 
 💡 Underscored keys (`_range`, `_lastSelectionNode`, `_preventBlur`) are still valid `store.set` keys — but always go through `set()` so subscribers fire.
 
+### Blur suppression must be exception-safe
+
+`store.set('_preventBlur', true)` temporarily suppresses the editor's blur handling; it does
+not cancel the browser's native `blur` event. A leaked flag can leave normal blur handling disabled.
+
+- **Always use `try/catch` when enabling `_preventBlur`.** Put the `set(..., true)` call and
+  the protected work inside `try`. In `catch`, reset it to `false` through the existing owner's
+  cleanup method when available. Plugin hooks can throw; do not rely on a later blur event
+  to clean up a failed setup.
+- When cleanup restores a state that can be retried (such as toolbar input initialization),
+  report the original error with `console.warn('[SunEditor.<area>.<reason>]', error)` and return.
+  Rethrow only when the caller cannot recover, following the error-handling rules in §14.
+- Clean up related session state too (`_inputFocus`, `__inputPlugin` for toolbar inputs).
+  Invalidate partially updated caches when they would prevent a successful retry.
+- On success, keep suppression for its intended lifetime and release it on the normal exit path.
+  Do not unconditionally clear it in `finally` when the input session must continue after the handler returns.
+
+Reference: [`ButtonsHandler`](../src/core/event/handlers/handler_toolbar.js) and its
+`__removeInput()` cleanup in [`eventOrchestrator`](../src/core/event/eventOrchestrator.js).
+
 ---
 
 ## 4. Selection & range
@@ -469,6 +489,11 @@ semicolons, trailing commas and 120-column formatting. Match adjacent naming, im
 JSDoc (`@type` for existing hook contracts) and control-flow style. Avoid unrelated
 formatting or renaming. Do not add blanket lint disables or `any` casts to hide a mismatch.
 
+**Nullish as a signal → pass it explicitly.** When a function branches on a parameter being
+`undefined`/`null` (`x !== undefined`, `x == null`, `x ?? …`) to choose behavior, every caller
+passes that argument, including the nullish value (`fn(a, b, undefined)`), and its JSDoc is
+`{T|undefined}` / `{?T}`, not `[x]`. An omitted argument hides which path a call takes.
+
 Before implementing a new feature, read the [Performance and Feature Guide](./performance-guide.md).
 Find a sibling and shared owner before creating a new API. Keep the inactive path cheap,
 preserve synchronous editing decisions and validate costs proportional to the changed path.
@@ -482,6 +507,7 @@ Before saving:
 - [ ] All DOM listeners go through `this.$.eventManager.addEvent` / `addGlobalEvent`.
 - [ ] Semantic editing APIs reused; any necessary low-level mutation has validation, selection/cache and history ownership (§2).
 - [ ] State changes go through `store.set` (no direct field writes).
+- [ ] `_preventBlur` activation is guarded by `try/catch`, with cleanup on error and on normal exit (§3).
 - [ ] Right state container: `store` vs `context` vs `frameContext` vs `options` vs `frameOptions`.
 - [ ] No `instanceof` — use `dom.check.*` or `this.$.instanceCheck.*`.
 - [ ] No `window.` / `document.` — use `_w` / `_d` from `helper/env`, or `frameContext.get('_ww'/'_wd')`.
@@ -492,4 +518,5 @@ Before saving:
 - [ ] Plugin has a case-sensitive `static key`, inherits the correct base type, and calls `super(kernel)`.
 - [ ] New lang keys added to `src/langs/en.js` only.
 - [ ] New private implementation state uses `#private`; existing API contracts preserved.
+- [ ] A parameter compared to `undefined`/`null` to pick a path is passed explicitly by every caller (§15).
 - [ ] Hot-path costs, resource cleanup and async root/request ownership checked ([performance guide](./performance-guide.md)).

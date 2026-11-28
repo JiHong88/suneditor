@@ -69,6 +69,15 @@
 
 /**
  * @typedef {{
+ *   target: HTMLInputElement,
+ *   value: string,
+ *   event: InputEvent
+ * }} ToolbarInput
+ * @description Parameters for live toolbar input events (skipped during IME composition)
+ */
+
+/**
+ * @typedef {{
  *   target: HTMLElement,
  *   event: KeyboardEvent
  * }} ToolbarInputKeyDown
@@ -79,9 +88,9 @@
  * @typedef {{
  *   target: HTMLElement,
  *   value: string,
- *   event: FocusEvent | MouseEvent
+ *   event: FocusEvent | MouseEvent | KeyboardEvent
  * }} ToolbarInputChange
- * @description Parameters for toolbar input change events (triggered by blur or other input click)
+ * @description Parameters for toolbar input change events (triggered by blur, Enter or another toolbar click)
  */
 
 /**

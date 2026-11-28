@@ -3,7 +3,15 @@ import { dom, unicode, numbers, env, converter, msOffice, googleDocs } from '../
 import { _DragHandle } from '../../modules/ui';
 
 // event handlers
-import { ButtonsHandler, OnClick_menuTray, OnClick_toolbar } from '../event/handlers/handler_toolbar';
+import {
+	ButtonsHandler,
+	OnClick_menuTray,
+	OnClick_toolbar,
+	OnInput_toolbar,
+	OnComposition_toolbar,
+	OnKeyDown_toolbar,
+	OnBlur_toolbar,
+} from '../event/handlers/handler_toolbar';
 import {
 	OnMouseDown_wysiwyg,
 	OnMouseUp_wysiwyg,
@@ -116,10 +124,6 @@ class EventOrchestrator extends KernelInjector {
 		this._inputFocus = false;
 		/** @internal @type {?Object<string, *>} */
 		this.__inputPlugin = null;
-		/** @internal @type {?SunEditor.Event.Info=} */
-		this.__inputBlurEvent = null;
-		/** @internal @type {?SunEditor.Event.Info=} */
-		this.__inputKeyEvent = null;
 
 		// viewport
 		/** @type {number|void} */
@@ -431,6 +435,10 @@ class EventOrchestrator extends KernelInjector {
 	_addCommonEvents() {
 		const buttonsHandler = ButtonsHandler.bind(this);
 		const toolbarHandler = OnClick_toolbar.bind(this);
+		const inputHandler = OnInput_toolbar.bind(this);
+		const inputCompositionHandler = OnComposition_toolbar.bind(this);
+		const inputKeyHandler = OnKeyDown_toolbar.bind(this);
+		const inputBlurHandler = OnBlur_toolbar.bind(this);
 
 		/** menu event */
 		this.#eventManager.addEvent(this.#context.get('menuTray'), 'mousedown', buttonsHandler, false);
@@ -438,10 +446,42 @@ class EventOrchestrator extends KernelInjector {
 
 		/** toolbar event */
 		this.#eventManager.addEvent(this.#context.get('toolbar_main'), 'mousedown', buttonsHandler, false);
+		this.#eventManager.addEvent(this.#context.get('toolbar_main'), 'focusin', buttonsHandler, false);
+		this.#eventManager.addEvent(this.#context.get('toolbar_main'), 'input', inputHandler, false);
+		this.#eventManager.addEvent(
+			this.#context.get('toolbar_main'),
+			'compositionstart',
+			inputCompositionHandler,
+			false,
+		);
+		this.#eventManager.addEvent(
+			this.#context.get('toolbar_main'),
+			'compositionend',
+			inputCompositionHandler,
+			false,
+		);
+		this.#eventManager.addEvent(this.#context.get('toolbar_main'), 'keydown', inputKeyHandler, false);
+		this.#eventManager.addEvent(this.#context.get('toolbar_main'), 'focusout', inputBlurHandler, false);
 		this.#eventManager.addEvent(this.#context.get('toolbar_main'), 'click', toolbarHandler, false);
 		// subToolbar
 		if (this.#options.has('_subMode')) {
 			this.#eventManager.addEvent(this.#context.get('toolbar_sub_main'), 'mousedown', buttonsHandler, false);
+			this.#eventManager.addEvent(this.#context.get('toolbar_sub_main'), 'focusin', buttonsHandler, false);
+			this.#eventManager.addEvent(this.#context.get('toolbar_sub_main'), 'input', inputHandler, false);
+			this.#eventManager.addEvent(
+				this.#context.get('toolbar_sub_main'),
+				'compositionstart',
+				inputCompositionHandler,
+				false,
+			);
+			this.#eventManager.addEvent(
+				this.#context.get('toolbar_sub_main'),
+				'compositionend',
+				inputCompositionHandler,
+				false,
+			);
+			this.#eventManager.addEvent(this.#context.get('toolbar_sub_main'), 'keydown', inputKeyHandler, false);
+			this.#eventManager.addEvent(this.#context.get('toolbar_sub_main'), 'focusout', inputBlurHandler, false);
 			this.#eventManager.addEvent(this.#context.get('toolbar_sub_main'), 'click', toolbarHandler, false);
 		}
 
@@ -726,8 +766,6 @@ class EventOrchestrator extends KernelInjector {
 		this._formatAttrsTemp = null;
 		this.__cacheStyleNodes = null;
 		this.__inputPlugin = null;
-		this.__inputBlurEvent = null;
-		this.__inputKeyEvent = null;
 		this.__focusTemp = null;
 		this.__eventDoc = null;
 		this.__secopy = null;
@@ -821,14 +859,45 @@ class EventOrchestrator extends KernelInjector {
 
 	/**
 	 * @internal
-	 * @description Removes input event listeners and resets input-related properties.
+	 * @description Ends the toolbar input session; delegated listeners remain on the toolbar.
 	 */
 	__removeInput() {
+		if (this.__inputPlugin) this.#store.set('_lastSelectionNode', null);
 		this.#store.set('_preventBlur', false);
 		this._inputFocus = false;
-		this.__inputBlurEvent = this.#eventManager.removeEvent(this.__inputBlurEvent);
-		this.__inputKeyEvent = this.#eventManager.removeEvent(this.__inputKeyEvent);
 		this.__inputPlugin = null;
+	}
+
+	/**
+	 * @internal
+	 * @description Runs a toolbar input hook while preserving its editor selection and input focus.
+	 * @param {'toolbarInput'|'toolbarInputKeyDown'|'toolbarInputChange'} method
+	 * @param {InputEvent|KeyboardEvent|FocusEvent|MouseEvent} event
+	 * @param {boolean} retainFocus
+	 */
+	__runInputPlugin(method, event, retainFocus) {
+		const input = this.__inputPlugin;
+		if (!input || input.composing || typeof input.obj[method] !== 'function') return;
+
+		const target = /** @type {HTMLInputElement} */ (input.target);
+		const start = target.selectionStart;
+		const end = target.selectionEnd;
+		const direction = target.selectionDirection;
+		input.active = true;
+
+		try {
+			input.obj[method]({ target, value: method === 'toolbarInput' ? target.value : target.value.trim(), event });
+		} finally {
+			try {
+				if (retainFocus) {
+					if (!target.matches(':focus')) target.focus();
+					if (typeof start === 'number') target.setSelectionRange(start, end, direction);
+				}
+				this.applyTagEffect(this.#store.get('_range')?.commonAncestorContainer);
+			} finally {
+				input.active = false;
+			}
+		}
 	}
 
 	/**
@@ -1026,7 +1095,17 @@ class EventOrchestrator extends KernelInjector {
 		// Keep the selection visible while focus is in a modal, dropdown, controller or toolbar input
 		this.$.selection.__showBlurHighlight(frameContext);
 
-		if (this._inputFocus || this.#store.get('_preventBlur')) return;
+		const nextFocus = /** @type {Node} */ (e.relatedTarget);
+		if (
+			this._inputFocus ||
+			this.#store.get('_preventBlur') ||
+			(dom.check.isInputElement(nextFocus) &&
+				(this.#context.get('toolbar_main').contains(nextFocus) ||
+					this.#context.get('toolbar_sub_main')?.contains(nextFocus)))
+		) {
+			return;
+		}
+
 		this.#store.set('_preventFocus', false);
 
 		this.selectionState.reset();
@@ -1168,6 +1247,8 @@ class EventOrchestrator extends KernelInjector {
 	 * @param {Document} _wd - Wysiwyg document
 	 */
 	#OnSelectionchange_document(_wd) {
+		if (this.__inputPlugin?.target.matches(':focus')) return;
+
 		const shadowRoot = this.#contextProvider.shadowRoot;
 		const selection =
 			typeof shadowRoot?.getSelection === 'function' && shadowRoot.ownerDocument === _wd

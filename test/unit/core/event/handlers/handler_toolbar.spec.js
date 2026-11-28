@@ -1,5 +1,6 @@
-import { ButtonsHandler, OnClick_menuTray, OnClick_toolbar } from '../../../../../src/core/event/handlers/handler_toolbar';
-import { createMockThis, createMockEvent } from '../../../../__mocks__/editorMock';
+import { ButtonsHandler, OnClick_menuTray, OnClick_toolbar, OnComposition_toolbar, OnInput_toolbar, OnKeyDown_toolbar, OnBlur_toolbar } from '../../../../../src/core/event/handlers/handler_toolbar';
+import EventOrchestrator from '../../../../../src/core/event/eventOrchestrator';
+import { createMockThis, createMockEvent, createMockEditor } from '../../../../__mocks__/editorMock';
 import { dom } from '../../../../../src/helper';
 
 describe('handler_toolbar', () => {
@@ -28,6 +29,200 @@ describe('handler_toolbar', () => {
 	});
 
 	describe('ButtonsHandler', () => {
+		describe('input session initialization', () => {
+			let orchestrator;
+			let input;
+			let plugin;
+			let event;
+
+			beforeEach(() => {
+				orchestrator = new EventOrchestrator(createMockEditor());
+				input = document.createElement('input');
+				input.setAttribute('data-command', 'testInput');
+				input.setAttribute('data-type', 'INPUT');
+				input.value = '20px';
+				plugin = { active: jest.fn().mockReturnValue(true) };
+				orchestrator.$.plugins.testInput = plugin;
+				orchestrator.$.commandDispatcher.activeCommands = ['testInput'];
+				orchestrator.$.commandDispatcher.targets.set('testInput', [input]);
+				const line = document.createElement('p');
+				line.textContent = 'text';
+				orchestrator.$.frameContext.get('wysiwyg').appendChild(line);
+				const range = document.createRange();
+				range.setStart(line.firstChild, 1);
+				range.collapse(true);
+				orchestrator.$.store.set('_range', range);
+				orchestrator.$.store.set('_lastSelectionNode', null);
+				orchestrator.$.store.set('hasFocus', false);
+				dom.query.getEventTarget.mockReturnValue(input);
+				dom.check.isInputElement.mockReturnValue(true);
+				event = createMockEvent('focusin', { target: input });
+			});
+
+			it('warns, releases blur protection and allows retry when a plugin active hook throws', () => {
+				const error = new Error('active hook failed');
+				const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+				try {
+					plugin.active.mockImplementationOnce(() => {
+						throw error;
+					});
+
+					expect(() => ButtonsHandler.call(orchestrator, event)).not.toThrow();
+					expect(warn).toHaveBeenCalledTimes(1);
+					expect(warn).toHaveBeenCalledWith('[SunEditor.toolbar.inputInit]', error);
+					expect(orchestrator.$.store.get('_preventBlur')).toBe(false);
+					expect(orchestrator._inputFocus).toBe(false);
+					expect(orchestrator.__inputPlugin).toBeNull();
+
+					plugin.active.mockClear();
+					ButtonsHandler.call(orchestrator, event);
+					expect(plugin.active).toHaveBeenCalled();
+					expect(orchestrator.__inputPlugin.target).toBe(input);
+				} finally {
+					warn.mockRestore();
+				}
+			});
+
+			it('keeps blur protection after successful initialization', () => {
+				ButtonsHandler.call(orchestrator, event);
+
+				expect(orchestrator.$.store.get('_preventBlur')).toBe(true);
+				expect(orchestrator._inputFocus).toBe(true);
+				expect(orchestrator.__inputPlugin).toMatchObject({ obj: plugin, target: input, value: '20px' });
+			});
+
+			it('does not handle Enter before composition ends even when the key event is not marked composing', () => {
+				plugin.toolbarInputKeyDown = jest.fn();
+				ButtonsHandler.call(orchestrator, event);
+				const session = orchestrator.__inputPlugin;
+				OnComposition_toolbar.call(orchestrator, createMockEvent('compositionstart', { target: input }));
+
+				OnKeyDown_toolbar.call(orchestrator, createMockEvent('keydown', {
+					target: input,
+					code: 'Enter',
+					isComposing: false,
+				}));
+
+				expect(plugin.toolbarInputKeyDown).not.toHaveBeenCalled();
+				expect(orchestrator.__inputPlugin).toBe(session);
+				expect(orchestrator.$.store.get('_preventBlur')).toBe(true);
+			});
+
+			it.each([
+				{ key: 'Enter', keyCode: 229 },
+				{ key: 'Process', keyCode: 13 },
+			])('keeps the input session for IME confirmation after compositionend (%j)', (keyEvent) => {
+				plugin.toolbarInputKeyDown = jest.fn();
+				plugin.toolbarInputChange = jest.fn();
+				ButtonsHandler.call(orchestrator, event);
+				const session = orchestrator.__inputPlugin;
+				OnComposition_toolbar.call(orchestrator, createMockEvent('compositionstart', { target: input }));
+				input.value = '24';
+				OnComposition_toolbar.call(orchestrator, createMockEvent('compositionend', { target: input }));
+
+				OnKeyDown_toolbar.call(orchestrator, createMockEvent('keydown', {
+					target: input,
+					code: 'Enter',
+					isComposing: false,
+					...keyEvent,
+				}));
+
+				expect(plugin.toolbarInputKeyDown).not.toHaveBeenCalled();
+				expect(plugin.toolbarInputChange).not.toHaveBeenCalled();
+				expect(orchestrator.__inputPlugin).toBe(session);
+				expect(orchestrator._inputFocus).toBe(true);
+				expect(orchestrator.$.store.get('_preventBlur')).toBe(true);
+			});
+
+			it('skips live and change hooks during composition and resumes after it ends', () => {
+				plugin.toolbarInput = jest.fn();
+				plugin.toolbarInputChange = jest.fn();
+				ButtonsHandler.call(orchestrator, event);
+				OnComposition_toolbar.call(orchestrator, createMockEvent('compositionstart', { target: input }));
+				input.value = '24';
+				const inputEvent = createMockEvent('input', { target: input, isComposing: false });
+				const blurEvent = createMockEvent('blur', { target: input });
+				OnInput_toolbar.call(orchestrator, inputEvent);
+				orchestrator.__runInputPlugin('toolbarInputChange', blurEvent, false);
+				expect(plugin.toolbarInput).not.toHaveBeenCalled();
+				expect(plugin.toolbarInputChange).not.toHaveBeenCalled();
+
+				OnComposition_toolbar.call(orchestrator, createMockEvent('compositionend', { target: input }));
+				expect(plugin.toolbarInput).not.toHaveBeenCalled();
+				expect(plugin.toolbarInputChange).not.toHaveBeenCalled();
+
+				OnInput_toolbar.call(orchestrator, inputEvent);
+				orchestrator.__runInputPlugin('toolbarInputChange', blurEvent, false);
+				expect(plugin.toolbarInput).toHaveBeenCalledTimes(1);
+				expect(plugin.toolbarInputChange).toHaveBeenCalledTimes(1);
+			});
+
+			it('releases the input session without committing unfinished composition on blur', () => {
+				plugin.toolbarInputChange = jest.fn();
+				ButtonsHandler.call(orchestrator, event);
+				OnComposition_toolbar.call(orchestrator, createMockEvent('compositionstart', { target: input }));
+				input.value = '24';
+
+				OnBlur_toolbar.call(orchestrator, createMockEvent('focusout', { target: input }));
+
+				expect(plugin.toolbarInputChange).not.toHaveBeenCalled();
+				expect(orchestrator.__inputPlugin).toBeNull();
+				expect(orchestrator._inputFocus).toBe(false);
+				expect(orchestrator.$.store.get('_preventBlur')).toBe(false);
+			});
+
+			it('preserves the existing session when the same input receives another event', () => {
+				ButtonsHandler.call(orchestrator, event);
+				const session = orchestrator.__inputPlugin;
+				plugin.active.mockClear();
+
+				ButtonsHandler.call(orchestrator, createMockEvent('mousedown', { target: input }));
+
+				expect(orchestrator.__inputPlugin).toBe(session);
+				expect(orchestrator.$.store.get('_preventBlur')).toBe(true);
+				expect(orchestrator._inputFocus).toBe(true);
+				expect(plugin.active).not.toHaveBeenCalled();
+			});
+
+			it('commits the current input when another input is clicked, then starts the new session on focusin', () => {
+				plugin.toolbarInputChange = jest.fn();
+				const input2 = document.createElement('input');
+				input2.setAttribute('data-command', 'testInput2');
+				input2.setAttribute('data-type', 'INPUT');
+				input2.value = '10px';
+				const plugin2 = { active: jest.fn() };
+				orchestrator.$.plugins.testInput2 = plugin2;
+				dom.query.getEventTarget.mockImplementation((e) => e.target);
+
+				ButtonsHandler.call(orchestrator, event);
+				const session = orchestrator.__inputPlugin;
+				input.value = '24';
+
+				// mousedown on the other input leaves the current session to its blur
+				ButtonsHandler.call(orchestrator, createMockEvent('mousedown', { target: input2 }));
+				expect(orchestrator.__inputPlugin).toBe(session);
+				expect(plugin.toolbarInputChange).not.toHaveBeenCalled();
+
+				// a focusin without a preceding blur still commits the stale session
+				ButtonsHandler.call(orchestrator, createMockEvent('focusin', { target: input2 }));
+				expect(plugin.toolbarInputChange).toHaveBeenCalledTimes(1);
+				expect(plugin.toolbarInputChange.mock.calls[0][0]).toMatchObject({ target: input, value: '24' });
+				expect(orchestrator.__inputPlugin).toMatchObject({ obj: plugin2, target: input2, value: '10px' });
+				expect(orchestrator._inputFocus).toBe(true);
+			});
+
+			it('syncs the input with the editor selection after a blur ends the session', () => {
+				ButtonsHandler.call(orchestrator, event);
+				input.value = 'invalid';
+				plugin.active.mockClear();
+
+				OnBlur_toolbar.call(orchestrator, createMockEvent('focusout', { target: input }));
+
+				expect(orchestrator.__inputPlugin).toBeNull();
+				expect(plugin.active).toHaveBeenCalled();
+			});
+		});
+
 		it('should handle button click with command', () => {
 			// Make selection.getNode() return a node not contained in wysiwyg
 			const outsideNode = document.createElement('div');

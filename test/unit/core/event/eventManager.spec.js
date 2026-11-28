@@ -30,8 +30,6 @@ describe('EventManager', () => {
 		it('should set up input plugin properties', () => {
 			expect(eventManager._inputFocus).toBe(false);
 			expect(eventManager.__inputPlugin).toBe(null);
-			expect(eventManager.__inputBlurEvent).toBe(null);
-			expect(eventManager.__inputKeyEvent).toBe(null);
 		});
 	});
 

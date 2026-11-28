@@ -34,7 +34,13 @@ export default class SelectionState {
 	 * @returns {Node|undefined} The processed selection node.
 	 */
 	update(selectionNode) {
-		selectionNode ||= this.#$.selection.getNode();
+		const fc = this.#$.frameContext;
+
+		const inputPlugin = this.#editingInputPlugin();
+		selectionNode ||=
+			(inputPlugin && this.#$.store.get('_range')?.commonAncestorContainer) || this.#$.selection.getNode();
+		if (!fc.get('wysiwyg').contains(selectionNode)) return;
+
 		if (selectionNode === this.#$.store.get('_lastSelectionNode')) return;
 		this.#$.store.set('_lastSelectionNode', selectionNode);
 
@@ -66,7 +72,6 @@ export default class SelectionState {
 			selectionNode = selectionNode.firstChild;
 		}
 
-		const fc = this.#$.frameContext;
 		const notReadonly = !fc.get('isReadOnly');
 		for (let element = selectionNode; !dom.check.isWysiwygFrame(element); element = element.parentElement) {
 			if (!element) break;
@@ -84,6 +89,7 @@ export default class SelectionState {
 			if (notReadonly) {
 				for (let c = 0, name; c < cLen; c++) {
 					name = activeCommands[c];
+					if (inputPlugin && plugins[name] === inputPlugin) continue;
 					if (
 						!commandMapNodes.includes(name) &&
 						!ignoreCommands.includes(name) &&
@@ -182,11 +188,13 @@ export default class SelectionState {
 		const activeCommands = this.#$.commandDispatcher.activeCommands;
 		const commandTargets = this.#$.commandDispatcher.targets;
 		const plugins = this.#$.plugins;
+		const inputPlugin = this.#editingInputPlugin();
 		for (let i = 0, len = activeCommands.length, k, c, p; i < len; i++) {
 			k = activeCommands[i];
 			if (ignoredList.includes(k) || !(c = commandTargets.get(k))) continue;
 
 			p = plugins[k];
+			if (inputPlugin && p === inputPlugin) continue;
 			for (let j = 0, jLen = c.length, e; j < jLen; j++) {
 				e = c[j];
 				if (!e) continue;
@@ -201,6 +209,12 @@ export default class SelectionState {
 				}
 			}
 		}
+	}
+
+	/** @returns {?Object<string, *>} The input plugin whose value must not be overwritten by active hooks. */
+	#editingInputPlugin() {
+		const input = this.#eventOrchestrator.__inputPlugin;
+		return input && (input.active || input.target.matches(':focus')) ? input.obj : null;
 	}
 
 	/**

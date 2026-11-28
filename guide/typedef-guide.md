@@ -185,6 +185,7 @@ Parameter types for hook methods.
 | `SunEditor.HookParams.Paste`               | Paste event info                               |
 | `SunEditor.HookParams.Mouse`               | Simple mouse event                             |
 | `SunEditor.HookParams.Keyboard`            | Simple keyboard event                          |
+| `SunEditor.HookParams.ToolbarInput`        | Live toolbar input event                       |
 | `SunEditor.HookParams.ToolbarInputKeyDown` | Toolbar input keydown event                    |
 | `SunEditor.HookParams.ToolbarInputChange`  | Toolbar input change event                     |
 | `SunEditor.HookParams.CopyComponent`       | Component copy info                            |

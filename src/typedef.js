@@ -203,6 +203,7 @@
  * @typedef {import('./hooks/params').Mouse} SunEditor.HookParams.Mouse
  * @typedef {import('./hooks/params').Keyboard} SunEditor.HookParams.Keyboard
  *
+ * @typedef {import('./hooks/params').ToolbarInput} SunEditor.HookParams.ToolbarInput
  * @typedef {import('./hooks/params').ToolbarInputKeyDown} SunEditor.HookParams.ToolbarInputKeyDown
  * @typedef {import('./hooks/params').ToolbarInputChange} SunEditor.HookParams.ToolbarInputChange
  *

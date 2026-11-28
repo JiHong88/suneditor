@@ -1,6 +1,6 @@
-import { dom, env } from '../../../helper';
+import { dom, env, keyCodeMap } from '../../../helper';
 
-const { isMobile, _w } = env;
+const { isMobile } = env;
 
 /**
  * @typedef {import('../eventOrchestrator').default} EventManagerThis_handler_toolbar
@@ -8,17 +8,18 @@ const { isMobile, _w } = env;
 
 /**
  * @this {EventManagerThis_handler_toolbar}
- * @param {MouseEvent} e - Event object
+ * @param {MouseEvent|FocusEvent} e - Event object
  */
 export function ButtonsHandler(e) {
 	const eventTarget = dom.query.getEventTarget(e);
 	let target = eventTarget;
 
+	const isInput = dom.check.isInputElement(target);
+	if (e.type === 'focusin' && !isInput) return;
+
 	if (this.$.store.mode.isBalloon && !this.$.context.get('toolbar_sub_main')?.contains(target)) {
 		this._hideToolbar_sub();
 	}
-
-	const isInput = dom.check.isInputElement(target);
 
 	if (isInput) {
 		this.$.store.set('_preventBlur', false);
@@ -41,49 +42,44 @@ export function ButtonsHandler(e) {
 
 		// toolbar input button
 		if (isInput && /^INPUT$/i.test(target?.getAttribute('data-type'))) {
-			this.$.store.set('_preventBlur', true);
-			this._inputFocus = true;
-			if (!this.$.store.get('hasFocus')) this.applyTagEffect();
-			/* event */
 			if (!dom.check.isInputElement(eventTarget) || eventTarget.disabled) return;
 
 			const plugin = this.$.plugins[command];
 			if (!plugin) return;
 
-			if (this.__inputBlurEvent) this.__removeInput();
+			if (this.__inputPlugin && this.__inputPlugin.target !== eventTarget) {
+				if (e.type !== 'focusin') return;
+				EndInput.call(this, e);
+			}
 
-			// blur event
-			if (typeof plugin.toolbarInputChange === 'function')
-				this.__inputPlugin = { obj: plugin, target: eventTarget, value: eventTarget.value };
-			this.__inputBlurEvent = this.$.eventManager.addEvent(eventTarget, 'blur', (ev) => {
-				if (plugin.isInputActive) return;
+			const sameInput = this.__inputPlugin?.target === eventTarget;
+			if (!sameInput) this.__removeInput();
 
-				try {
-					const value = eventTarget.value.trim();
-					if (typeof plugin.toolbarInputChange === 'function' && value !== this.__inputPlugin.value)
-						plugin.toolbarInputChange({ target: eventTarget, value, event: ev });
-				} finally {
-					// Defer flag reset — wysiwyg focus event fires synchronously during blur and checks this flag
-					_w.setTimeout(() => (this._inputFocus = false), 0);
-					this.__removeInput();
+			try {
+				this.$.store.set('_preventBlur', true);
+				this._inputFocus = true;
+
+				if (sameInput) return;
+
+				if (!this.$.store.get('hasFocus')) {
+					this.applyTagEffect(this.$.store.get('_range')?.commonAncestorContainer);
 				}
-			});
 
-			if (!plugin) return;
-
-			// keydown event
-			if (typeof plugin.toolbarInputKeyDown === 'function') {
-				this.__inputKeyEvent = this.$.eventManager.addEvent(eventTarget, 'keydown', (event) => {
-					plugin.toolbarInputKeyDown({ target: eventTarget, event });
-				});
+				this.__inputPlugin = {
+					obj: plugin,
+					target: eventTarget,
+					value: eventTarget.value,
+					active: false,
+					composing: false,
+				};
+			} catch (error) {
+				this.__removeInput();
+				this.$.store.set('_lastSelectionNode', null);
+				console.warn('[SunEditor.toolbar.inputInit]', error);
+				return;
 			}
-		} else if (this.__inputBlurEvent && this.__inputPlugin) {
-			const value = this.__inputPlugin.target.value.trim();
-			if (value !== this.__inputPlugin.value) {
-				this.__inputPlugin.obj.toolbarInputChange({ target: this.__inputPlugin.target, value, event: e });
-			}
-
-			this.__removeInput();
+		} else if (this.__inputPlugin) {
+			EndInput.call(this, e);
 			return;
 		} else if (!this.$.frameContext.get('isCodeView')) {
 			if (isMobile) {
@@ -99,6 +95,89 @@ export function ButtonsHandler(e) {
 		if (command === this.$.menu.currentDropdownName || command === this.$.menu.currentContainerName) {
 			e.stopPropagation();
 		}
+	}
+}
+
+/**
+ * @this {EventManagerThis_handler_toolbar}
+ * @param {CompositionEvent} e
+ */
+export function OnComposition_toolbar(e) {
+	const input = this.__inputPlugin;
+	if (input?.target !== dom.query.getEventTarget(e)) return;
+	input.composing = e.type === 'compositionstart';
+}
+
+/**
+ * @this {EventManagerThis_handler_toolbar}
+ * @param {InputEvent} e
+ */
+export function OnInput_toolbar(e) {
+	if (e.isComposing || this.__inputPlugin?.target !== dom.query.getEventTarget(e)) return;
+	this.__runInputPlugin('toolbarInput', e, true);
+}
+
+/**
+ * @this {EventManagerThis_handler_toolbar}
+ * @param {KeyboardEvent} e
+ */
+export function OnKeyDown_toolbar(e) {
+	const input = this.__inputPlugin;
+	if (keyCodeMap.isComposing(e) || input?.target !== dom.query.getEventTarget(e) || input.composing) return;
+
+	const enter = keyCodeMap.isEnter(e.code);
+	this.__runInputPlugin('toolbarInputKeyDown', e, !enter);
+
+	if (enter) {
+		if (!e.defaultPrevented && input.target.value.trim() !== input.value) {
+			this.__runInputPlugin('toolbarInputChange', e, false);
+		}
+		e.preventDefault();
+		input.active = true;
+
+		try {
+			const range = this.$.store.get('_range');
+			this.$.focusManager.focus();
+			// Firefox: native focus from a toolbar input does not move the caret into an iframe editor
+			if (range && this.$.frameOptions.get('iframe')) this.$.selection.setRange(range);
+		} finally {
+			input.active = false;
+			this.__removeInput();
+			this.applyTagEffect(this.$.store.get('_range')?.commonAncestorContainer);
+		}
+	}
+}
+
+/**
+ * @this {EventManagerThis_handler_toolbar}
+ * @param {FocusEvent} e
+ */
+export function OnBlur_toolbar(e) {
+	const input = this.__inputPlugin;
+	if (!input || input.active || input.target !== dom.query.getEventTarget(e)) return;
+
+	const nextFocus = /** @type {HTMLElement} */ (e.relatedTarget);
+
+	try {
+		EndInput.call(this, e);
+	} finally {
+		if (typeof nextFocus?.focus === 'function' && !nextFocus.matches(':focus')) nextFocus.focus();
+	}
+}
+
+/**
+ * @this {EventManagerThis_handler_toolbar}
+ * @description Commits a changed input value, ends the session and syncs the input with the editor selection.
+ * @param {MouseEvent|FocusEvent} e
+ */
+function EndInput(e) {
+	const input = this.__inputPlugin;
+
+	try {
+		if (input.target.value.trim() !== input.value) this.__runInputPlugin('toolbarInputChange', e, false);
+	} finally {
+		this.__removeInput();
+		this.applyTagEffect(this.$.store.get('_range')?.commonAncestorContainer);
 	}
 }
 

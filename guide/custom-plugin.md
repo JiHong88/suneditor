@@ -472,6 +472,15 @@ class HashtagDetector extends PluginField {
 
 Adds an input element to the toolbar instead of a button.
 
+The toolbar owns focus, caret preservation and input event listeners for every input plugin.
+While an input is being edited, its plugin's `active()` hook does not overwrite the value;
+the status bar continues to describe the editor selection. Enter returns focus to that selection.
+Implement the optional, synchronous `toolbarInput()` hook for live changes.
+While IME composition is active, `toolbarInput()` and `toolbarInputChange()` are skipped.
+After composition, normal input events and the existing Enter/blur handling apply values;
+`compositionend` only clears the composition flag.
+Plugins should apply their own values through editing APIs; no input focus flags or extra listeners are needed.
+
 ```javascript
 import { PluginInput } from 'suneditor/src/interfaces';
 
@@ -485,6 +494,15 @@ class CustomInput extends PluginInput {
 	constructor(kernel) {
 		super(kernel);
 		this.title = 'Custom Input';
+		this.inner = '<input type="text" />';
+	}
+
+	/**
+	 * @override
+	 * @type {PluginInput['toolbarInput']}
+	 */
+	toolbarInput({ target, value, event }) {
+		// Apply a valid live value; the toolbar keeps the input focused.
 	}
 
 	/**
@@ -1238,7 +1256,7 @@ Every plugin `extends` exactly **one** base class. This determines its primary t
 ```
 extends PluginModal    → type: 'modal'    (required: open())
 extends PluginCommand  → type: 'command'  (required: action())
-extends PluginInput    → type: 'input'    (optional: toolbarInputKeyDown/Change)
+extends PluginInput    → type: 'input'    (optional: toolbarInput / toolbarInputKeyDown / toolbarInputChange)
 extends PluginDropdown → type: 'dropdown' (required: action())
 ```
 
@@ -1311,6 +1329,7 @@ class FontSize extends interfaces.PluginInput
 {
   static key = 'fontSize';
 
+  toolbarInput(params: SunEditor.HookParams.ToolbarInput): void { ... }
   toolbarInputKeyDown(params: SunEditor.HookParams.ToolbarInputKeyDown): void { ... }
   toolbarInputChange(params: SunEditor.HookParams.ToolbarInputChange): void { ... }
   action(target: HTMLElement): void { ... }
