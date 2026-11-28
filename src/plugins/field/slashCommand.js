@@ -290,7 +290,7 @@ class SlashCommand extends PluginField {
 	#removeTrigger() {
 		const anchorNode = this.#anchorNode;
 		if (!anchorNode || !anchorNode.parentNode) return;
-		if (anchorNode.textContent?.[this.#lastTriggerPos] !== this.#triggerChar) return;
+		if (!anchorNode.textContent?.startsWith(this.#triggerChar, this.#lastTriggerPos)) return;
 
 		this.$.selection.setRange(anchorNode, this.#lastTriggerPos, anchorNode, this.#anchorOffset);
 		const range = this.$.selection.getRange();

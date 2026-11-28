@@ -188,6 +188,25 @@ describe('SlashCommand plugin', () => {
 			await input('<p>:head</p>');
 			expect(sc.controller.isOpen).toBe(true);
 		});
+
+		it('removes a multi-character trigger and its query on select', async () => {
+			const items = ITEMS();
+			destroyTestEditor(editor);
+			editor = await makeEditor({ triggerChar: '//', items });
+			wysiwyg = editor.$.frameContext.get('wysiwyg');
+			sc = editor.$.plugins.slashCommand;
+			editor.$.store.set('hasFocus', true);
+
+			await input('<p>//head</p>');
+			expect(sc.controller.isOpen).toBe(true);
+
+			const row = document.querySelector('.se-slash-command-menu .se-select-item');
+			row.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+			await tick();
+
+			expect(items[0].action).toHaveBeenCalledTimes(1);
+			expect(wysiwyg.textContent).not.toContain('//head');
+		});
 	});
 
 	describe('dispatch', () => {
@@ -215,7 +234,7 @@ describe('SlashCommand plugin', () => {
 			expect(wysiwyg.textContent).not.toContain('/head');
 		});
 
-		it('restores a <br> when the trigger was the empty line\'s only content', async () => {
+		it("restores a <br> when the trigger was the empty line's only content", async () => {
 			// Action does nothing to the line; stripping the trigger must not leave a bare empty
 			// line (no <br>), which collapses to zero height and disappears. See html.remove use.
 			const items = ITEMS();

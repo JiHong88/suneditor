@@ -285,6 +285,8 @@ class Autocomplete extends PluginField {
 					return key.toLowerCase().startsWith(lowerValue);
 				})
 				.slice(0, limit);
+		} else if (Array.isArray(response)) {
+			response = response.slice(0, limit);
 		}
 
 		if (!response?.length) {

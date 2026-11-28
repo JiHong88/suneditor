@@ -152,7 +152,12 @@ describe('Autocomplete Plugin Integration Tests', () => {
 				autocomplete: {
 					delayTime: 0,
 					triggers: {
-						'#': { data: [{ key: 'tag1', name: 'javascript' }, { key: 'tag2', name: 'typescript' }] },
+						'#': {
+							data: [
+								{ key: 'tag1', name: 'javascript' },
+								{ key: 'tag2', name: 'typescript' },
+							],
+						},
 					},
 				},
 			});
@@ -986,6 +991,45 @@ describe('Autocomplete Plugin Integration Tests', () => {
 			expect(acInst.selectMenu.isOpen).toBe(true);
 			expect(acInst.selectMenu.items.length).toBe(2);
 			expect(acInst.selectMenu.items[0].key).toBe('apiUser1');
+
+			ctx.apiManager.asyncCall.mockRestore();
+		});
+
+		it('should cap an API response to limitSize when useCachingFieldData is false', async () => {
+			destroyTestEditor(editor);
+			editor = createTestEditor({
+				plugins: { autocomplete },
+				buttonList: [],
+				autocomplete: {
+					delayTime: 0,
+					triggers: {
+						'#': {
+							apiUrl: 'https://api.example.com/tags?q={key}',
+							useCachingFieldData: false,
+							limitSize: 3,
+						},
+					},
+				},
+			});
+			await waitForEditorReady(editor);
+			wysiwyg = editor.$.frameContext.get('wysiwyg');
+			const acInst = editor.$.plugins.autocomplete;
+			const ctx = acInst.triggerContexts.get('#');
+
+			const apiResponse = Array.from({ length: 10 }, (_, i) => ({ key: `tag${i}` }));
+			jest.spyOn(ctx.apiManager, 'asyncCall').mockResolvedValue({
+				responseText: JSON.stringify(apiResponse),
+			});
+
+			wysiwyg.innerHTML = '<p>#tag</p>';
+			const textNode = wysiwyg.querySelector('p').firstChild;
+			setCursorPosition(textNode, 4);
+
+			acInst.onInput();
+			await waitForDebounce();
+
+			expect(acInst.selectMenu.isOpen).toBe(true);
+			expect(acInst.selectMenu.items.length).toBe(3);
 
 			ctx.apiManager.asyncCall.mockRestore();
 		});
