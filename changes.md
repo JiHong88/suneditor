@@ -5,6 +5,7 @@
 
 ### fix
 
+- Fixed links and images whose URL has parentheses (`Foo_(bar)`) being cut at the first `)` when switching back from Markdown View (`markdown`)
 - Fixed find/replace highlights not painted when the editor is inside a shadow root in Firefox and Safari (`finder`)
 - Fixed printed lines in `document` type being wider than the editor page (#1728, `viewer`)
 - Fixed the editor padding being added on top of the page margin when printing in `iframe_fullPage` mode with `editorStyle` (`viewer`)
