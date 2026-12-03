@@ -23,6 +23,9 @@ import ApiManager from '../manager/ApiManager';
  * @property {string} [className] - Class name of the file browser. Optional. Default: ''.
  * @property {Object<string, *>|Array<*>} [data] - direct data without server calls
  * @property {string} [url] - File server url. Required. Can be overridden in browser.
+ * - The server returns `{ "result": BrowserFile[] | folders, "nullMessage"?: string }`.
+ * - `nullMessage`: HTML shown when `result` is empty or missing (also for `searchUrl` and folder URL responses).
+ *   It is inserted as HTML: escape any server data in it.
  * @property {Object<string, string>} [headers] - File server http header. Required. Can be overridden in browser.
  * @property {(target: Node) => void} selectorHandler - Function that actions when an item is clicked. Required. Can be overridden in browser.
  * @property {boolean} [useSearch] - Whether to use the search function. Optional. Default: `true`.
@@ -40,6 +43,14 @@ import ApiManager from '../manager/ApiManager';
  *   ]
  * }
  * ```
+ * - The results are shown as-is. A non-array `result` is an empty result.
+ * - Without `searchInFolder`, the results come from every folder, under the "Search results" item at the top of the folder list.
+ *   A folder clicked during the search is shown whole; the "Search results" item shows the results again.
+ * @property {boolean} [searchInFolder] - Whether a `searchUrl` search covers only the selected folder. Optional. Default: `false`.
+ * - The folder's path is sent as `folder`: `searchUrl?keyword=cat&folder=photos%2F2024`.
+ *   The path is the folder's keys in `result`, joined by `/`. The response format is the same.
+ * - The folder stays selected, and clicking another folder searches it with the same keyword.
+ * - Without a selected folder (flat list), `folder` is not sent.
  * @property {Object<string, string>} [searchHeaders] - File server search http header. Optional. Can be overridden in browser.
  * @property {string} [listClass] - Class name of list div. Required. Can be overridden in browser.
  * @property {(item: BrowserFile) => string} [drawItemHandler] - Function that returns HTML string for rendering each file item. Required. Can be overridden in browser.
@@ -51,7 +62,8 @@ import ApiManager from '../manager/ApiManager';
  * @property {number} [columnSize] - Number of `div.se-file-item-column` to be created.
  * - Optional. Can be overridden in browser. Default: 4.
  * @property {number} [expand=1] - Initial folder expand depth. `1` expands the first level, `Infinity` expands all. Default: `1`.
- * @property {((item: BrowserFile) => string)} [thumbnail] - Default thumbnail
+ * @property {((item: BrowserFile) => string)} [thumbnail] - Returns the default thumbnail HTML (inserted as markup, not a URL)
+ * for non-image items without their own `thumbnail` URL.
  */
 
 /**
@@ -68,6 +80,38 @@ class Browser {
 	#allItems = [];
 	#searchInput;
 	#searchClearBtn;
+	/**
+	 * @description Active search over all folders or the server, which replaces the folder list until cleared.
+	 * - `server`: `searchUrl` results, shown as-is (no client-side name filter).
+	 * @type {?{items: Array<BrowserFile>, server: boolean, nullMessage: string|undefined}}
+	 */
+	#searchView = null;
+	/** Search keyword as typed (`this.keyword` is lowercased), sent again when a folder search follows a folder click */
+	#searchKeyword = '';
+	/** Server search request id, bumped to discard stale responses */
+	#searchRequest = 0;
+	#searchPending = false;
+
+	/**
+	 * @description Results of the "Search results" item at the top of the folder list (every folder, or the `searchUrl`
+	 * search without a folder), kept while the user moves between folders until the search is cleared.
+	 * @type {?{items: Array<BrowserFile>, server: boolean, nullMessage: string|undefined}}
+	 */
+	#allResults = null;
+	/** The "Search results" item is selected: its results are shown instead of a folder */
+	#inAllResults = false;
+	/** @type {?HTMLElement} "Search results" item at the top of the folder list, shown during a search */
+	#searchItem = null;
+	/** @type {?HTMLElement} Status bar of an active search: the keyword and the searched scope */
+	#searchStatus = null;
+
+	/** The list request that shows the loading box (the initial list) is pending */
+	#listLoading = false;
+	/** @type {string|undefined} `nullMessage` of the response that loaded `this.items` */
+	#itemsNullMessage = undefined;
+	/** @type {?HTMLElement} Last clicked folder; selected again when a search is cleared */
+	#folderTarget = null;
+
 	#closeSignal = false;
 	#bindClose = null;
 
@@ -118,6 +162,7 @@ class Browser {
 		this.url = params.url;
 		this.headers = params.headers;
 		this.searchUrl = params.searchUrl;
+		this.searchInFolder = !!params.searchInFolder;
 		this.searchHeaders = params.searchHeaders;
 		this.drawItemHandler = (params.drawItemHandler || DrawItems).bind({
 			thumbnail: params.thumbnail,
@@ -147,6 +192,13 @@ class Browser {
 
 		// api manager
 		this.apiManager = new ApiManager(this, $, { method: 'GET' });
+
+		/**
+		 * @description `searchUrl` requests, created on the first server search.
+		 * - Separate from `apiManager`, so a search never aborts a pending list request.
+		 * @type {?ApiManager}
+		 */
+		this.searchApiManager = null;
 
 		this.#globalEventHandler = (e) => {
 			if (!keyCodeMap.isEsc(e.code)) return;
@@ -181,8 +233,14 @@ class Browser {
 		this.#searchClearBtn = /** @type {HTMLButtonElement} */ (
 			browserFrame.querySelector('.se-browser-search-clear')
 		);
+		this.#searchStatus = contentHTML.searchStatus;
 		this.#$.eventManager.addEvent(searchForm, 'submit', this.#Search.bind(this));
 		this.#$.eventManager.addEvent(this.#searchClearBtn, 'click', this.#ClearSearch.bind(this));
+		this.#$.eventManager.addEvent(
+			this.#searchStatus?.querySelector('.se-browser-search-status-clear'),
+			'click',
+			this.#ClearSearch.bind(this),
+		);
 	}
 
 	/**
@@ -218,7 +276,7 @@ class Browser {
 		this.closeArrow = this.#$.options.get('_rtl') ? this.#$.icons.menu_arrow_left : this.#$.icons.menu_arrow_right;
 
 		if (this.directData) {
-			this.#drowItems(this.directData);
+			this.#drowItems(this.directData, undefined);
 		} else {
 			this.#drawFileList(params.url || this.url, params.headers || this.headers, false);
 		}
@@ -234,20 +292,23 @@ class Browser {
 	close() {
 		this.#removeGlobalEvent();
 		this.apiManager.cancel();
+		this.#listLoading = false;
+		this.#endSearch();
+		this.closeBrowserLoading();
 
 		this.area.hidePopover?.();
 		this.area.style.display = 'none';
 		this.selectedTags = [];
 		this.items = [];
 		this.#allItems = [];
+		this.#itemsNullMessage = undefined;
+		this.#folderTarget = null;
 		this.folders = {};
 		this.tree = {};
 		this.data = {};
-		this.keyword = '';
+		this.#resetSearchInput();
+		this.#renderSearchUI();
 		this.list.innerHTML = this.tagArea.innerHTML = this.titleArea.textContent = '';
-
-		if (this.#searchInput) this.#searchInput.value = '';
-		if (this.#searchClearBtn) this.#searchClearBtn.style.display = 'none';
 
 		this.#$.ui.opendBrowser = null;
 		this.sideInner = null;
@@ -260,18 +321,205 @@ class Browser {
 	 * @param {string} keyword - Search keyword
 	 */
 	search(keyword) {
-		if (this.searchUrl) {
-			this.keyword = keyword;
-			const sep = this.searchUrl.includes('?') ? '&' : '?';
-			this.#drawFileList(
-				this.searchUrl + sep + 'keyword=' + _w.encodeURIComponent(keyword),
-				this.searchHeaders,
-				false,
-			);
+		const inAllResults = this.#inAllResults;
+		this.#searchKeyword = keyword;
+		this.keyword = keyword.toLowerCase();
+		this.#endSearch();
+
+		if (!keyword) {
+			this.#showFolder();
 		} else {
-			this.keyword = keyword.toLowerCase();
-			this.#drawListItem(this.#allItems.length > 0 ? this.#allItems : this.items, false);
+			const folder = inAllResults ? '' : this.#searchFolder();
+			if (folder) {
+				this.#selectFolder(this.#folderTarget);
+				this.#searchServer(keyword, folder);
+			} else if (this.searchUrl || this.#allItems.length > 0) {
+				this.#showAllResults();
+			} else {
+				this.#drawCurrentList(true);
+			}
 		}
+
+		this.#renderSearchUI();
+	}
+
+	/**
+	 * @description Ends the active search: cancels its request and drops its results and its "Search results" item state.
+	 * - The caller draws the next list and calls `#renderSearchUI`.
+	 */
+	#endSearch() {
+		this.#cancelSearch();
+		this.#searchView = this.#allResults = null;
+		this.#inAllResults = false;
+		this.selectedTags = [];
+	}
+
+	/**
+	 * @description Cancels the pending server search request; a late response is discarded.
+	 */
+	#cancelSearch() {
+		this.#searchRequest++;
+		if (this.#searchPending) {
+			this.searchApiManager.cancel();
+			this.#searchPending = false;
+			this.#hideLoadingIfIdle();
+		}
+	}
+
+	/**
+	 * @description Selects the "Search results" item and shows its results: every folder (local search) or the
+	 * `searchUrl` search without a folder. Kept results are shown again without a new request.
+	 */
+	#showAllResults() {
+		this.#inAllResults = true;
+		this.#deselectFolder();
+		this.selectedTags = [];
+
+		if (this.#allResults) {
+			this.#searchView = this.#allResults;
+			this.#drawCurrentList(true);
+		} else if (this.searchUrl) {
+			this.#searchServer(this.#searchKeyword, '');
+		} else {
+			this.#searchView = this.#allResults = { items: this.#allItems, server: false, nullMessage: undefined };
+			this.#drawCurrentList(true);
+		}
+	}
+
+	/**
+	 * @description Requests the `searchUrl` results on their own channel, so a pending list request keeps loading.
+	 * @param {string} keyword - Search keyword
+	 * @param {string} folder - Folder path sent as `folder` (`searchInFolder`); `''` searches every folder.
+	 */
+	#searchServer(keyword, folder) {
+		const enc = _w.encodeURIComponent;
+		const sep = this.searchUrl.includes('?') ? '&' : '?';
+		const folderQuery = folder ? '&folder=' + enc(folder) : '';
+		const request = this.#searchRequest;
+		this.searchApiManager ||= new ApiManager(this, this.#$, { method: 'GET' });
+		this.#searchPending = true;
+
+		this.selectedTags = [];
+		this.tagArea.innerHTML = '';
+		this.searchApiManager.call({
+			method: 'GET',
+			url: this.searchUrl + sep + 'keyword=' + enc(keyword) + folderQuery,
+			headers: this.searchHeaders,
+			callBack: this.#CallBackSearch.bind(this, request, !folder),
+			errorCallBack: this.#CallBackSearchError.bind(this, request),
+		});
+
+		this.showBrowserLoading();
+	}
+
+	/**
+	 * @description Shows the search state: the "Search results" item at the top of the folder list,
+	 * and the status bar with the keyword and the searched scope. Hidden when no search is active.
+	 */
+	#renderSearchUI() {
+		const keyword = this.#searchKeyword;
+		const sideInner = this.sideInner;
+
+		if (keyword && sideInner && (this.searchUrl || this.#allItems.length > 0)) {
+			const item = (this.#searchItem ||= CreateSearchItem(this.#$));
+
+			if (sideInner.firstElementChild !== item) {
+				sideInner.prepend(item);
+			}
+
+			const parts = [item, item.firstElementChild];
+			if (this.#inAllResults) {
+				dom.utils.addClass(parts, 'active');
+			} else {
+				dom.utils.removeClass(parts, 'active');
+			}
+		} else {
+			this.#searchItem?.remove();
+		}
+
+		const status = this.#searchStatus;
+		if (!status) return;
+		if (!keyword) {
+			status.style.display = 'none';
+			return;
+		}
+
+		const lang = this.#$.lang;
+		let scope = '';
+		if (this.#inAllResults) {
+			if (sideInner) scope = lang.allFolders;
+		} else if (this.#folderTarget && sideInner) {
+			scope = this.#folderTarget.getAttribute('aria-label') || '';
+			if (this.searchUrl && !this.searchInFolder) scope += ` · ${lang.allFiles}`;
+		}
+
+		// display the search status with the keyword and scope
+		status.querySelector('.se-browser-search-status-text').textContent =
+			`"${keyword}"` + (scope ? ` · ${scope}` : '');
+		status.style.display = '';
+	}
+
+	/**
+	 * @description The folder path sent with a server search (`searchInFolder`), or `''` to search every folder.
+	 * @returns {string}
+	 */
+	#searchFolder() {
+		return (this.searchInFolder && this.#folderTarget?.getAttribute('data-command')) || '';
+	}
+
+	/**
+	 * @description Empties the search input and the keyword.
+	 */
+	#resetSearchInput() {
+		if (this.#searchInput) this.#searchInput.value = '';
+		if (this.#searchClearBtn) this.#searchClearBtn.style.display = 'none';
+		this.keyword = this.#searchKeyword = '';
+	}
+
+	/**
+	 * @description Whether search results replace the folder list (shown, or pending from the server).
+	 * @returns {boolean}
+	 */
+	#isSearching() {
+		return !!this.#searchView || this.#searchPending;
+	}
+
+	/**
+	 * @description Hides the loading box once neither the initial list nor a search request is pending.
+	 */
+	#hideLoadingIfIdle() {
+		if (!this.#listLoading && !this.#searchPending) this.closeBrowserLoading();
+	}
+
+	/**
+	 * @description Draws the active search results, or the current folder list (`this.items`).
+	 * @param {boolean} [updateTags=false] - Redraw the tags when switching between search and folder results.
+	 */
+	#drawCurrentList(updateTags = false) {
+		const view = this.#searchView;
+		const items = view ? view.items : this.items;
+		this.#drawListItem(items, false, view ? view.nullMessage : this.#itemsNullMessage);
+		if (updateTags) this.tagArea.innerHTML = CreateTagsHTML(items, this.selectedTags);
+	}
+
+	/**
+	 * @description Selects the last clicked folder again and draws its list.
+	 */
+	#showFolder() {
+		if (this.#folderTarget) this.#selectFolder(this.#folderTarget);
+		this.#drawCurrentList(true);
+	}
+
+	/**
+	 * @param {HTMLElement} target - Folder item in the side menu
+	 */
+	#selectFolder(target) {
+		this.#deselectFolder();
+		dom.utils.addClass([target, dom.query.getParentElement(target, '.se-menu-folder')], 'active');
+	}
+
+	#deselectFolder() {
+		dom.utils.removeClass(this.side.querySelectorAll('.active'), 'active');
 	}
 
 	/**
@@ -336,6 +584,8 @@ class Browser {
 			callBack: this.#CallBackGet.bind(this),
 			errorCallBack: this.#CallBackError.bind(this),
 		});
+		// `call` aborts the previous list request, so the loading state is this request's
+		this.#listLoading = !pageLoading;
 		if (!pageLoading) {
 			this.sideOpenBtn.style.display = 'none';
 			this.showBrowserLoading();
@@ -344,55 +594,63 @@ class Browser {
 
 	/**
 	 * @description Updates the displayed list of file items.
-	 * @param {Array<BrowserFile>} items - The file items to display.
-	 * @param {boolean} update - Whether to update the tags.
+	 * @param {Array<BrowserFile>} items - The file items to display (before the tag and keyword filters).
+	 * @param {boolean} update - Whether `items` becomes the current folder list (`this.items`) and its tags are redrawn.
+	 * @param {string|undefined} nullMessage - HTML shown when `items` is empty (the response's `nullMessage`).
 	 */
-	#drawListItem(items, update) {
+	#drawListItem(items, update, nullMessage) {
 		const keyword = this.keyword;
-		items = this.tagfilter(items).filter((item) => item.name.toLowerCase().indexOf(keyword) > -1);
+		const filterByName = !!keyword && !this.searchUrl;
+		const searched = filterByName || (!!keyword && !!this.#searchView);
 
-		const _tags = [];
-		const len = items.length;
+		for (let i = 0, len = items.length; i < len; i++) {
+			items[i].tag = NormalizeTags(items[i].tag);
+		}
+
+		if (update) {
+			this.items = items;
+			this.#itemsNullMessage = nullMessage;
+
+			if (this.#isSearching()) return;
+			this.tagArea.innerHTML = CreateTagsHTML(items, this.selectedTags);
+		}
+
+		let list = this.tagfilter(items);
+		if (filterByName) {
+			list = list.filter((item) => GetItemName(item).toLowerCase().includes(keyword));
+		}
+
+		const len = list.length;
+		if (len === 0) {
+			this.list.innerHTML =
+				items.length === 0 && nullMessage
+					? nullMessage
+					: searched
+						? `<div class="se-browser-list-empty">${this.#$.lang.noResults}</div>`
+						: '';
+			return;
+		}
+
 		const columnSize = this.columnSize;
 		const splitSize = columnSize <= 1 ? 1 : Math.round(len / columnSize) || 1;
 		const drawItemHandler = this.drawItemHandler;
 
-		let tagsHTML = '';
 		let listHTML = '<div class="se-file-item-column">';
 		let columns = 1;
-		for (let i = 0, item, tags; i < len; i++) {
-			item = items[i];
-			tags = !item.tag ? [] : typeof item.tag === 'string' ? item.tag.split(',') : item.tag;
-			tags = item.tag = tags.map((v) => v.trim());
-			listHTML += drawItemHandler(item);
+		for (let i = 0; i < len; i++) {
+			listHTML += drawItemHandler(list[i]);
 
 			if ((i + 1) % splitSize === 0 && columns < columnSize && i + 1 < len) {
 				columns++;
 				listHTML += '</div><div class="se-file-item-column">';
-			}
-
-			if (update && tags.length > 0) {
-				for (let t = 0, tLen = tags.length, tag; t < tLen; t++) {
-					tag = tags[t];
-					if (tag && !_tags.includes(tag)) {
-						_tags.push(tag);
-						const tagText = converter.htmlToEntity(tag);
-						tagsHTML += `<a title="${tagText}" aria-label="${tagText}">${tagText}</a>`;
-					}
-				}
 			}
 		}
 		listHTML += '</div>';
 
 		this.list.innerHTML = listHTML;
 
-		if (keyword) {
+		if (searched) {
 			this.#highlightKeyword(keyword);
-		}
-
-		if (update) {
-			this.items = items;
-			this.tagArea.innerHTML = tagsHTML;
 		}
 	}
 
@@ -414,15 +672,12 @@ class Browser {
 	/**
 	 * @description Renders the file items or folder structure from data.
 	 * @param {BrowserFile[]|BrowserFile} data - The data representing the file structure.
-	 * @returns {boolean} `true` if rendering was successful, `false` otherwise.
+	 * @param {string|undefined} nullMessage - HTML shown when the list is empty (the response's `nullMessage`).
 	 */
-	#drowItems(data) {
+	#drowItems(data, nullMessage) {
 		if (Array.isArray(data)) {
-			if (data.length > 0) {
-				this.#drawListItem(data, true);
-			}
-			return true;
-		} else if (typeof data === 'object') {
+			this.#drawListItem(data, true, nullMessage);
+		} else if (data && typeof data === 'object') {
 			this.sideOpenBtn.style.display = '';
 			this.#parseFolderData(data);
 			this.#allItems = this.#collectAllItems();
@@ -436,16 +691,22 @@ class Browser {
 				const openFolder = /** @type {HTMLButtonElement} */ (
 					sideInner.querySelector(`[data-command="${this.folderDefaultPath}"]`)
 				);
-				openFolder.click();
+
+				if (this.#isSearching()) {
+					this.#loadFolder(openFolder);
+				} else {
+					openFolder.click();
+					if (this.keyword && !this.searchUrl) this.search(this.#searchKeyword);
+				}
+
 				if (this.folderDefaultPath.includes('/')) {
 					dom.utils.removeClass(openFolder.parentElement, 'se-menu-hidden');
 					openFolder.parentElement.previousElementSibling.querySelector('button').innerHTML = this.openArrow;
 				}
 			}
 
-			return true;
+			this.#renderSearchUI();
 		}
-		return false;
 	}
 
 	/**
@@ -546,18 +807,16 @@ class Browser {
 	 * @param {XMLHttpRequest} xmlHttp - XMLHttpRequest object.
 	 */
 	#CallBackGet(xmlHttp) {
+		this.#listLoading = false;
+
 		try {
 			const res = JSON.parse(xmlHttp.responseText);
 			const data = res.result;
-			if (this.#drowItems(data)) return;
-
-			if (res.nullMessage) {
-				this.list.innerHTML = res.nullMessage;
-			}
+			this.#drowItems(data && typeof data === 'object' ? data : [], res.nullMessage);
 		} catch (e) {
 			throw Error(`[SUNEDITOR.browser.drawList.fail] cause: "${e.message}"`);
 		} finally {
-			this.closeBrowserLoading();
+			this.#hideLoadingIfIdle();
 		}
 	}
 
@@ -566,7 +825,51 @@ class Browser {
 	 * @param {XMLHttpRequest} xmlHttp - XMLHttpRequest object.
 	 */
 	#CallBackError(res, xmlHttp) {
-		this.closeBrowserLoading();
+		this.#listLoading = false;
+		this.#hideLoadingIfIdle();
+		throw Error(
+			`[SUNEDITOR.browser.get.serverException] status: ${xmlHttp.status}, response: ${res.errorMessage || xmlHttp.responseText}`,
+		);
+	}
+
+	/**
+	 * @param {number} request - Server search request id; a response of an older request is discarded.
+	 * @param {boolean} all - The search covers every folder: its results are kept for the "Search results" item.
+	 * @param {XMLHttpRequest} xmlHttp - XMLHttpRequest object.
+	 */
+	#CallBackSearch(request, all, xmlHttp) {
+		if (request !== this.#searchRequest) return;
+		this.#searchPending = false;
+
+		try {
+			const res = JSON.parse(xmlHttp.responseText);
+			const data = res.result;
+			const view = { items: Array.isArray(data) ? data : [], server: true, nullMessage: res.nullMessage };
+			if (all) this.#allResults = view;
+			this.#searchView = view;
+			this.selectedTags = [];
+			this.#drawCurrentList(true);
+		} catch (e) {
+			throw Error(`[SUNEDITOR.browser.drawList.fail] cause: "${e.message}"`);
+		} finally {
+			this.#hideLoadingIfIdle();
+		}
+	}
+
+	/**
+	 * @param {number} request - Server search request id; an error of an older request is discarded.
+	 * @param {*} res - response data.
+	 * @param {XMLHttpRequest} xmlHttp - XMLHttpRequest object.
+	 */
+	#CallBackSearchError(request, res, xmlHttp) {
+		if (request !== this.#searchRequest) return;
+
+		this.#searchPending = false;
+		this.#searchView = { items: [], server: true, nullMessage: undefined };
+
+		this.#drawCurrentList(true);
+		this.#hideLoadingIfIdle();
+
 		throw Error(
 			`[SUNEDITOR.browser.get.serverException] status: ${xmlHttp.status}, response: ${res.errorMessage || xmlHttp.responseText}`,
 		);
@@ -591,7 +894,7 @@ class Browser {
 			dom.utils.addClass(selectTag, 'on');
 		}
 
-		this.#drawListItem(this.items, false);
+		this.#drawCurrentList();
 	}
 
 	/**
@@ -631,20 +934,50 @@ class Browser {
 			return;
 		}
 
+		// "Search results" item: back to the results across folders
+		if (this.#searchItem?.contains(eventTarget)) {
+			if (!this.#inAllResults) {
+				this.#cancelSearch();
+				this.#searchView = null;
+				this.#showAllResults();
+				this.#renderSearchUI();
+			}
+			return;
+		}
+
 		const cmdTarget = dom.query.getCommandTarget(eventTarget);
 		if (!cmdTarget || dom.utils.hasClass(cmdTarget, 'active')) return;
 
-		const data = this.data[cmdTarget.getAttribute('data-command')];
+		this.#selectFolder(cmdTarget);
 
-		dom.utils.removeClass(this.side.querySelectorAll('.active'), 'active');
-		dom.utils.addClass([cmdTarget, dom.query.getParentElement(cmdTarget, '.se-menu-folder')], 'active');
 		this.tagArea.innerHTML = '';
 		this.selectedTags = [];
+		this.#cancelSearch();
+		this.#searchView = null;
+		this.#inAllResults = false;
+
+		if (this.keyword && this.searchUrl && this.searchInFolder) {
+			this.#folderTarget = cmdTarget;
+			this.#searchServer(this.#searchKeyword, this.#searchFolder());
+		}
+
+		this.#loadFolder(cmdTarget);
+		this.#renderSearchUI();
+	}
+
+	/**
+	 * @description Loads a folder's items into `this.items`; they are drawn unless a search is active.
+	 * @param {HTMLElement} target - Folder item in the side menu
+	 */
+	#loadFolder(target) {
+		const data = this.data[target.getAttribute('data-command')];
+		this.#folderTarget = target;
 
 		if (typeof data === 'string') {
 			this.#drawFileList(data, this.headers, true);
 		} else {
-			this.#drawListItem(data, true);
+			this.apiManager.cancel();
+			this.#drawListItem(data, true, undefined);
 		}
 	}
 
@@ -688,11 +1021,10 @@ class Browser {
 	 * @description Clears the search keyword and restores the current folder's item list.
 	 */
 	#ClearSearch() {
-		if (this.#searchInput) this.#searchInput.value = '';
-		if (this.#searchClearBtn) this.#searchClearBtn.style.display = 'none';
-
-		this.keyword = '';
-		this.#drawListItem(this.items, false);
+		this.#resetSearchInput();
+		this.#endSearch();
+		this.#showFolder();
+		this.#renderSearchUI();
 	}
 
 	/**
@@ -742,7 +1074,7 @@ class Browser {
 /**
  * @param {SunEditor.Deps} $ - Kernel dependencies
  * @param {boolean} useSearch - Whether to use the search function
- * @returns {{ html: HTMLElement, header: HTMLElement, titleArea: HTMLElement, tagArea: HTMLElement, body: HTMLElement, list: HTMLElement, side: HTMLElement, wrapper: HTMLElement, _loading: HTMLElement }} HTML
+ * @returns {{ html: HTMLElement, header: HTMLElement, titleArea: HTMLElement, tagArea: HTMLElement, body: HTMLElement, list: HTMLElement, side: HTMLElement, wrapper: HTMLElement, searchStatus: ?HTMLElement, _loading: HTMLElement }} HTML
  */
 function CreateHTMLInfos($, useSearch) {
 	const lang = $.lang;
@@ -776,6 +1108,16 @@ function CreateHTMLInfos($, useSearch) {
 						</div>
 					</div>
 					<div class="se-browser-body">
+						${
+							useSearch
+								? /*html*/ `
+									<div class="se-browser-search-status" style="display:none">
+										<span class="se-browser-search-status-icon">${icons.search}</span>
+										<span class="se-browser-search-status-text"></span>
+										<button type="button" class="se-btn se-btn-plain se-browser-search-status-clear" title="${lang.cancel}" aria-label="${lang.cancel}">${icons.cancel}</button>
+									</div>`
+								: ''
+						}
 						<div class="se-browser-tags"></div>
 						<div class="se-loading-box sun-editor-common"><div class="se-loading-effect"></div></div>
 						<div class="se-browser-menus"></div>
@@ -796,8 +1138,66 @@ function CreateHTMLInfos($, useSearch) {
 		list: content.querySelector('.se-browser-list'),
 		side: content.querySelector('.se-browser-side'),
 		wrapper: content.querySelector('.se-browser-wrapper'),
+		searchStatus: content.querySelector('.se-browser-search-status'),
 		_loading: content.querySelector('.se-loading-box'),
 	};
+}
+
+/**
+ * @description Creates the "Search results" item put at the top of the folder list during a search.
+ * - Same structure as a top-level folder item, without `data-command`, so it never matches a folder path.
+ * @param {SunEditor.Deps} $ - Kernel dependencies
+ * @returns {HTMLElement}
+ */
+function CreateSearchItem($) {
+	const label = $.lang.searchResults;
+	const item = dom.utils.createElement(
+		'div',
+		{ class: 'se-menu-folder-item', 'aria-label': label },
+		`<span class="se-menu-icon">${$.icons.search}</span><span>${label}</span>`,
+	);
+	return dom.utils.createElement('div', { class: 'se-menu-folder se-menu-search' }, item);
+}
+
+/**
+ * @description Returns the display name of an item (`name`, or the file name of `src`).
+ * @param {BrowserFile} item - Browser item
+ * @returns {string}
+ */
+function GetItemName(item) {
+	return item.name || item.src?.split('/').pop() || '';
+}
+
+/**
+ * @description Normalizes an item's `tag` (array or comma-separated string) to a trimmed array.
+ * @param {BrowserFile['tag']} tag - Item tag
+ * @returns {Array<string>}
+ */
+function NormalizeTags(tag) {
+	return !tag ? [] : (typeof tag === 'string' ? tag.split(',') : tag).map((v) => v.trim());
+}
+
+/**
+ * @description Creates the tag filter links of the items (unique, in order of appearance).
+ * @param {Array<BrowserFile>} items - Items with normalized tags
+ * @param {Array<string>} selectedTags - Tags whose filter is active
+ * @returns {string}
+ */
+function CreateTagsHTML(items, selectedTags) {
+	const tags = new Set();
+	let html = '';
+	for (let i = 0, len = items.length; i < len; i++) {
+		const itemTags = /** @type {Array<string>} */ (items[i].tag);
+		for (let t = 0, tLen = itemTags.length, tag; t < tLen; t++) {
+			tag = itemTags[t];
+			if (!tag || tags.has(tag)) continue;
+			tags.add(tag);
+			const tagText = converter.htmlToEntity(tag);
+			const className = selectedTags.includes(tag) ? ' class="on"' : '';
+			html += `<a title="${tagText}" aria-label="${tagText}"${className}>${tagText}</a>`;
+		}
+	}
+	return html;
 }
 
 /**

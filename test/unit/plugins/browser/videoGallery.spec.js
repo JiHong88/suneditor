@@ -192,9 +192,9 @@ describe('Plugins - Browser - VideoGallery', () => {
                 expect(kernel.plugins.video.create).toHaveBeenCalledWith(
                     '<video></video>',
                     'processed-url',
-                    null,
                     '560px',
                     '315px',
+                    'none',
                     false,
                     { name: 'test-video.mp4', size: 0 },
                     true
@@ -224,9 +224,9 @@ describe('Plugins - Browser - VideoGallery', () => {
                 expect(kernel.plugins.video.create).toHaveBeenCalledWith(
                     '<iframe></iframe>',
                     'processed-url',
-                    null,
                     '560px',
                     '315px',
+                    'none',
                     false,
                     { name: 'test-video.mp4', size: 0 },
                     true
@@ -257,9 +257,9 @@ describe('Plugins - Browser - VideoGallery', () => {
                 expect(kernel.plugins.video.create).toHaveBeenCalledWith(
                     '<video></video>',
                     '/original-url.mp4',
-                    null,
                     '560px',
                     '315px',
+                    'none',
                     false,
                     { name: 'test-video.mp4', size: 0 },
                     true

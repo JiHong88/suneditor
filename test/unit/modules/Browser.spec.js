@@ -99,6 +99,8 @@ function getEventHandlers(eventManager) {
                 handlers.clickSide = handler;
             } else if (targetStr.includes('se-browser-search-clear')) {
                 handlers.clearSearch = handler;
+            } else if (targetStr.includes('se-browser-search-status-clear')) {
+                handlers.clearSearchStatus = handler;
             } else if (targetStr.includes('se-side-open-btn') || (target?.tagName === 'BUTTON')) {
                 handlers.sideOpen = handler;
             } else if (targetStr.includes('se-browser-inner')) {
@@ -138,8 +140,13 @@ describe('Modules - Browser', () => {
             side_menu_item: 'I'
         };
         const lang = {
+            allFiles: 'All files',
+            allFolders: 'All folders',
+            cancel: 'Cancel',
             close: 'Close',
+            noResults: 'No results found',
             search: 'Search',
+            searchResults: 'Search results',
             submitButton: 'Submit'
         };
         mockEditor.$ = {
@@ -326,6 +333,12 @@ describe('Modules - Browser', () => {
                 selectorHandler: jest.fn()
             });
             expect(browser.searchHeaders).toBe(searchHeaders);
+        });
+
+        it('should accept searchInFolder parameter (default false)', () => {
+            const params = { title: 'Test', selectorHandler: jest.fn() };
+            expect(new Browser(mockInst, mockEditor.$, params).searchInFolder).toBe(false);
+            expect(new Browser(mockInst, mockEditor.$, { ...params, searchInFolder: true }).searchInFolder).toBe(true);
         });
 
         it('should accept props parameter', () => {
@@ -598,11 +611,12 @@ describe('Modules - Browser', () => {
             expect(browser.keyword).toBe('test keyword');
         });
 
-        it('should call drawListItem (via drawFileList) when searchUrl is present', () => {
+        it('should request the searchUrl on its own channel when searchUrl is present', () => {
             browser.searchUrl = 'https://example.com/search';
             browser.search('test');
             expect(browser.keyword).toBe('test');
-            expect(browser.apiManager.call).toHaveBeenCalledWith(
+            expect(browser.apiManager.call).not.toHaveBeenCalled();
+            expect(browser.searchApiManager.call).toHaveBeenCalledWith(
                 expect.objectContaining({
                     url: 'https://example.com/search?keyword=test'
                 })
@@ -613,7 +627,7 @@ describe('Modules - Browser', () => {
             browser.searchUrl = 'https://example.com/search';
             browser.searchHeaders = { 'X-Search': 'true' };
             browser.search('query');
-            expect(browser.apiManager.call).toHaveBeenCalledWith(
+            expect(browser.searchApiManager.call).toHaveBeenCalledWith(
                 expect.objectContaining({
                     headers: { 'X-Search': 'true' }
                 })
@@ -629,6 +643,573 @@ describe('Modules - Browser', () => {
             expect(browser.keyword).toBe('nature');
             // The list should be updated (items filtered by keyword)
             expect(browser.list.innerHTML).toBeDefined();
+        });
+
+        it('should filter items without a name by their src file name', () => {
+            browser.items = [{ src: 'https://x/cat.mp3' }, { src: 'https://x/dog.mp3' }];
+            expect(() => browser.search('Cat')).not.toThrow();
+            const names = [...browser.list.querySelectorAll('.se-file-name-image:not(.se-file-name-back)')].map((el) => el.textContent);
+            expect(names).toEqual(['cat.mp3']);
+        });
+
+        describe('with searchUrl', () => {
+            const respond = (result) => ({ responseText: JSON.stringify({ result }) });
+            const lastCallBack = () => browser.searchApiManager.call.mock.calls.at(-1)[0].callBack;
+            const listCallBack = () => browser.apiManager.call.mock.calls.at(-1)[0].callBack;
+            const renderedNames = () =>
+                [...browser.list.querySelectorAll('.se-file-name-image:not(.se-file-name-back)')].map((el) => el.textContent);
+
+            beforeEach(() => {
+                browser.searchUrl = 'https://example.com/search';
+                browser.items = [
+                    { src: 'https://x/a.jpg', name: 'a.jpg' },
+                    { src: 'https://x/b.jpg', name: 'b.jpg' }
+                ];
+            });
+
+            it('should render the server results as-is (no client-side name filter)', () => {
+                browser.search('Cat');
+                expect(browser.searchApiManager.call).toHaveBeenCalledWith(
+                    expect.objectContaining({ url: 'https://example.com/search?keyword=Cat' })
+                );
+                lastCallBack()(respond([{ src: 'https://x/cat.jpg', name: 'cat.jpg' }, { src: 'https://x/kitten.png', name: 'kitten.png', tag: ['Cat'] }]));
+                expect(renderedNames()).toEqual(['cat.jpg', 'kitten.png']);
+            });
+
+            it('should show an empty list when the server returns no results', () => {
+                browser.list.innerHTML = '<div class="se-file-item-img">old</div>';
+                browser.search('zzz');
+                lastCallBack()(respond([]));
+                expect(browser.list.querySelectorAll('.se-file-item-img').length).toBe(0);
+            });
+
+            it('should restore the pre-search list when the search is cleared', () => {
+                const handlers = getEventHandlers(mockEditor.$.eventManager);
+                browser.search('cat');
+                lastCallBack()(respond([{ src: 'https://x/cat.jpg', name: 'cat.jpg' }]));
+                expect(browser.items.map((v) => v.name)).toEqual(['a.jpg', 'b.jpg']);
+
+                handlers.clearSearch();
+                expect(browser.keyword).toBe('');
+                expect(renderedNames()).toEqual(['a.jpg', 'b.jpg']);
+            });
+
+            it('should discard a server response that arrives after the search was cleared', () => {
+                const handlers = getEventHandlers(mockEditor.$.eventManager);
+                browser.search('cat');
+                const callBack = lastCallBack();
+                handlers.clearSearch();
+                callBack(respond([{ src: 'https://x/cat.jpg', name: 'cat.jpg' }]));
+                expect(renderedNames()).toEqual(['a.jpg', 'b.jpg']);
+            });
+
+            it('shows search result tags, filters by them, and restores the original list and tags on clear', () => {
+                const handlers = getEventHandlers(mockEditor.$.eventManager);
+                browser.directData = [{ src: 'a.jpg', name: 'a.jpg', tag: ['old'] }];
+                browser.open();
+                handlers.clickTag({ target: browser.tagArea.querySelector('a[title="old"]') });
+
+                browser.search('cat');
+                lastCallBack()(respond([
+                    { src: 'cat.jpg', name: 'cat.jpg', tag: 'pet' },
+                    { src: 'kitten.jpg', name: 'kitten.jpg', tag: ['young'] }
+                ]));
+                expect(renderedNames()).toEqual(['cat.jpg', 'kitten.jpg']);
+                expect(browser.tagArea.textContent).toBe('petyoung');
+                expect(browser.items.map((item) => item.name)).toEqual(['a.jpg']);
+
+                handlers.clickTag({ target: browser.tagArea.querySelector('a[title="pet"]') });
+                expect(renderedNames()).toEqual(['cat.jpg']);
+                expect(browser.tagArea.textContent).toBe('petyoung');
+
+                handlers.clearSearch();
+                expect(renderedNames()).toEqual(['a.jpg']);
+                expect(browser.tagArea.textContent).toBe('old');
+                expect(browser.selectedTags).toEqual([]);
+            });
+
+            it('clears obsolete tags for an empty server search result', () => {
+                browser.directData = [{ src: 'a.jpg', name: 'a.jpg', tag: ['old'] }];
+                browser.open();
+                browser.search('zzz');
+                lastCallBack()(respond([]));
+                expect(browser.tagArea.textContent).toBe('');
+            });
+
+            it.each(['empty submit', 'clear button'])('cancels a pending search and hides loading on %s', (action) => {
+                const handlers = getEventHandlers(mockEditor.$.eventManager);
+                browser.search('cat');
+                const callback = lastCallBack();
+                const loading = browser.area.querySelector('.se-loading-box');
+                expect(loading.style.display).toBe('block');
+                browser.searchApiManager.cancel.mockClear();
+
+                if (action === 'empty submit') {
+                    browser.area.querySelector('input').value = '';
+                    handlers.search({ preventDefault: jest.fn() });
+                } else {
+                    handlers.clearSearch();
+                }
+
+                expect(browser.searchApiManager.cancel).toHaveBeenCalledTimes(1);
+                expect(loading.style.display).toBe('none');
+                expect(renderedNames()).toEqual(['a.jpg', 'b.jpg']);
+                callback(respond([{ src: 'cat.jpg', name: 'cat.jpg' }]));
+                expect(renderedNames()).toEqual(['a.jpg', 'b.jpg']);
+            });
+
+            it('does not let stale success or error callbacks end a newer search', () => {
+                browser.search('cat');
+                const oldRequest = browser.searchApiManager.call.mock.calls.at(-1)[0];
+                browser.search('dog');
+                oldRequest.callBack(respond([{ src: 'cat.jpg', name: 'cat.jpg' }]));
+                expect(() => oldRequest.errorCallBack({ errorMessage: 'old failure' }, { status: 500 })).not.toThrow();
+                expect(browser.area.querySelector('.se-loading-box').style.display).toBe('block');
+                lastCallBack()(respond([{ src: 'dog.jpg', name: 'dog.jpg' }]));
+                expect(renderedNames()).toEqual(['dog.jpg']);
+                expect(browser.area.querySelector('.se-loading-box').style.display).toBe('none');
+            });
+
+            it('clears the previous tags while a new server search is pending', () => {
+                browser.directData = [{ src: 'a.jpg', name: 'a.jpg', tag: ['old'] }];
+                browser.open();
+                const handlers = getEventHandlers(mockEditor.$.eventManager);
+                handlers.clickTag({ target: browser.tagArea.querySelector('a[title="old"]') });
+
+                browser.search('cat');
+                expect(browser.tagArea.innerHTML).toBe('');
+                expect(browser.selectedTags).toEqual([]);
+            });
+
+            it('shows an empty search result after a failed server search, and restores the folder list on clear', () => {
+                const handlers = getEventHandlers(mockEditor.$.eventManager);
+                browser.search('cat');
+                const errorCallBack = browser.searchApiManager.call.mock.calls.at(-1)[0].errorCallBack;
+                expect(() => errorCallBack({ errorMessage: 'fail' }, { status: 500 })).toThrow(/serverException/);
+
+                expect(renderedNames()).toEqual([]);
+                expect(browser.list.querySelector('.se-browser-list-empty').textContent).toBe('No results found');
+                expect(browser.area.querySelector('.se-loading-box').style.display).toBe('none');
+
+                handlers.clearSearch();
+                expect(renderedNames()).toEqual(['a.jpg', 'b.jpg']);
+            });
+
+            it('does not cancel an initial list request when clearing a local search', () => {
+                browser.searchUrl = undefined;
+                browser.url = 'https://example.com/files';
+                browser.open();
+                const callback = listCallBack();
+                browser.search('');
+                expect(browser.apiManager.cancel).not.toHaveBeenCalled();
+                callback(respond([{ src: 'a.jpg', name: 'a.jpg' }]));
+                expect(renderedNames()).toEqual(['a.jpg']);
+            });
+        });
+
+        describe('with folders', () => {
+            const respond = (body) => ({ responseText: JSON.stringify(body) });
+            const searchCallBack = () => browser.searchApiManager.call.mock.calls.at(-1)[0].callBack;
+            const listCallBack = () => browser.apiManager.call.mock.calls.at(-1)[0].callBack;
+            const renderedNames = () =>
+                [...browser.list.querySelectorAll('.se-file-name-image:not(.se-file-name-back)')].map((el) => el.textContent);
+            const folder = (path) => browser.side.querySelector(`[data-command="${path}"]`);
+            const lastSelectedFolder = () =>
+                mockHelper.dom.utils.addClass.mock.calls.filter(([, cls]) => cls === 'active').at(-1)?.[0][0];
+            let handlers;
+            const clickFolder = (path) => handlers.clickSide({ target: folder(path), stopPropagation: jest.fn() });
+            const searchItem = () => browser.side.querySelector('.se-menu-search');
+            const clickSearchItem = () =>
+                handlers.clickSide({ target: searchItem().querySelector('span'), stopPropagation: jest.fn() });
+            const status = () => browser.area.querySelector('.se-browser-search-status');
+            const statusText = () =>
+                status().style.display === 'none' ? null : status().querySelector('.se-browser-search-status-text').textContent;
+
+            beforeEach(() => {
+                handlers = getEventHandlers(mockEditor.$.eventManager);
+                browser.directData = {
+                    a: {
+                        name: 'A',
+                        _data: [
+                            { src: 'https://x/cat1.jpg', name: 'cat1.jpg', tag: 'pet' },
+                            { src: 'https://x/dog.jpg', name: 'dog.jpg', tag: 'pet, home' }
+                        ]
+                    },
+                    b: {
+                        name: 'B',
+                        _data: [
+                            { src: 'https://x/cat2.jpg', name: 'cat2.jpg' },
+                            { src: 'https://x/bird.jpg', name: 'bird.jpg' }
+                        ]
+                    },
+                    c: { name: 'C', _data: 'https://example.com/c' }
+                };
+                browser.open();
+                clickFolder('a');
+            });
+
+            it('selects the "Search results" item while searching all folders and the folder again on clear', () => {
+                mockHelper.dom.utils.addClass.mockClear();
+                browser.search('cat');
+                expect(renderedNames()).toEqual(['cat1.jpg', 'cat2.jpg']);
+                expect(mockHelper.dom.utils.removeClass).toHaveBeenCalledWith(expect.anything(), 'active');
+                expect(browser.sideInner.firstElementChild).toBe(searchItem());
+                expect(lastSelectedFolder()).toBe(searchItem());
+                expect(statusText()).toBe('"cat" · All folders');
+
+                handlers.clearSearch();
+                expect(lastSelectedFolder()).toBe(folder('a'));
+                expect(renderedNames()).toEqual(['cat1.jpg', 'dog.jpg']);
+                expect(searchItem()).toBeNull();
+                expect(statusText()).toBeNull();
+            });
+
+            it('goes back to the all-folder results from a folder through the "Search results" item', () => {
+                browser.search('cat');
+                clickFolder('b');
+                expect(renderedNames()).toEqual(['cat2.jpg']);
+                expect(statusText()).toBe('"cat" · B');
+                expect(searchItem()).not.toBeNull();
+
+                mockHelper.dom.utils.addClass.mockClear();
+                clickSearchItem();
+                expect(renderedNames()).toEqual(['cat1.jpg', 'cat2.jpg']);
+                expect(lastSelectedFolder()).toBe(searchItem());
+                expect(statusText()).toBe('"cat" · All folders');
+            });
+
+            it('clears the search from the status bar', () => {
+                browser.search('cat');
+                handlers.clearSearchStatus();
+                expect(browser.keyword).toBe('');
+                expect(browser.area.querySelector('input').value).toBe('');
+                expect(renderedNames()).toEqual(['cat1.jpg', 'dog.jpg']);
+                expect(statusText()).toBeNull();
+                expect(searchItem()).toBeNull();
+            });
+
+            it('hides the search state when the browser is closed', () => {
+                browser.search('cat');
+                browser.close();
+                expect(statusText()).toBeNull();
+            });
+
+            it('shows a folder clicked during a search filtered by the keyword, and restores it whole on clear', () => {
+                browser.search('cat');
+                clickFolder('b');
+                expect(browser.keyword).toBe('cat');
+                expect(renderedNames()).toEqual(['cat2.jpg']);
+                expect(browser.items.map((v) => v.name)).toEqual(['cat2.jpg', 'bird.jpg']);
+
+                handlers.clearSearch();
+                expect(lastSelectedFolder()).toBe(folder('b'));
+                expect(renderedNames()).toEqual(['cat2.jpg', 'bird.jpg']);
+            });
+
+            it('draws the tags of the whole folder when the folder list is filtered by a keyword', () => {
+                browser.search('cat');
+                clickFolder('a');
+                expect(renderedNames()).toEqual(['cat1.jpg']);
+                expect(browser.tagArea.textContent).toBe('pethome');
+            });
+
+            it('keeps the all-folder results when a tag is toggled during a search', () => {
+                browser.search('cat');
+                const tag = browser.tagArea.querySelector('a[title="pet"]');
+                handlers.clickTag({ target: tag });
+                expect(renderedNames()).toEqual(['cat1.jpg']);
+                handlers.clickTag({ target: tag });
+                expect(renderedNames()).toEqual(['cat1.jpg', 'cat2.jpg']);
+            });
+
+            it('shows the default message when nothing matches the keyword', () => {
+                browser.search('zzz');
+                expect(browser.list.querySelector('.se-browser-list-empty').textContent).toBe('No results found');
+            });
+
+            it('treats a non-array server search result as empty without rebuilding the folders', () => {
+                browser.searchUrl = 'https://example.com/search';
+                browser.search('cat');
+                searchCallBack()(respond({ result: { x: { name: 'X', _data: [] } }, nullMessage: '<p>none</p>' }));
+                expect(browser.list.innerHTML).toBe('<p>none</p>');
+                expect(browser.folders.x).toBeUndefined();
+                expect(folder('a')).not.toBeNull();
+            });
+
+            it('replaces the previous folder list with an empty URL folder and its nullMessage', () => {
+                clickFolder('c');
+                listCallBack()(respond({ result: [], nullMessage: '<p>empty</p>' }));
+                expect(browser.list.innerHTML).toBe('<p>empty</p>');
+                expect(browser.items).toEqual([]);
+
+                // Restored with its nullMessage after a search is cleared
+                browser.search('cat');
+                handlers.clearSearch();
+                expect(browser.list.innerHTML).toBe('<p>empty</p>');
+            });
+
+            it('keeps loading a URL folder during a server search and restores it on clear', () => {
+                browser.searchUrl = 'https://example.com/search';
+                clickFolder('c');
+                const folderCallBack = listCallBack();
+                browser.apiManager.cancel.mockClear();
+
+                browser.search('cat');
+                expect(browser.apiManager.cancel).not.toHaveBeenCalled();
+                searchCallBack()(respond({ result: [{ src: 'https://x/cat9.jpg', name: 'cat9.jpg' }] }));
+
+                // The folder list arrives during the search: stored, not drawn
+                folderCallBack(respond({ result: [{ src: 'https://x/c1.jpg', name: 'c1.jpg', tag: 'cc' }] }));
+                expect(renderedNames()).toEqual(['cat9.jpg']);
+                expect(browser.tagArea.textContent).toBe('');
+
+                handlers.clearSearch();
+                expect(lastSelectedFolder()).toBe(folder('c'));
+                expect(renderedNames()).toEqual(['c1.jpg']);
+                expect(browser.tagArea.textContent).toBe('cc');
+            });
+
+            it('does not let a URL folder response replace the all-folder results of a local search', () => {
+                clickFolder('c');
+                const folderCallBack = listCallBack();
+                browser.search('cat');
+                expect(renderedNames()).toEqual(['cat1.jpg', 'cat2.jpg']);
+
+                folderCallBack(respond({ result: [{ src: 'https://x/c1.jpg', name: 'cat-c.jpg' }] }));
+                expect(renderedNames()).toEqual(['cat1.jpg', 'cat2.jpg']);
+                expect(browser.items.map((v) => v.name)).toEqual(['cat-c.jpg']);
+
+                handlers.clearSearch();
+                expect(renderedNames()).toEqual(['cat-c.jpg']);
+            });
+
+            it('cancels a pending URL folder request when a local folder is clicked', () => {
+                clickFolder('c');
+                browser.apiManager.cancel.mockClear();
+
+                // The real ApiManager drops the aborted request's callback, so C's late response cannot replace B
+                clickFolder('b');
+                expect(browser.apiManager.cancel).toHaveBeenCalledTimes(1);
+                expect(renderedNames()).toEqual(['cat2.jpg', 'bird.jpg']);
+            });
+
+            describe('server search without searchInFolder', () => {
+                beforeEach(() => {
+                    browser.searchUrl = 'https://example.com/search';
+                });
+
+                it('searches every folder under the "Search results" item', () => {
+                    mockHelper.dom.utils.addClass.mockClear();
+                    browser.area.querySelector('input').value = 'cat';
+                    handlers.search({ preventDefault: jest.fn() });
+                    expect(browser.searchApiManager.call.mock.calls.at(-1)[0].url).toBe('https://example.com/search?keyword=cat');
+                    expect(lastSelectedFolder()).toBe(searchItem());
+                    expect(statusText()).toBe('"cat" · All folders');
+                });
+
+                it('shows a clicked folder whole and keeps the results for the "Search results" item', () => {
+                    browser.search('cat');
+                    searchCallBack()(respond({ result: [{ src: 'https://x/cat9.jpg', name: 'cat9.jpg' }] }));
+
+                    clickFolder('b');
+                    expect(browser.searchApiManager.call).toHaveBeenCalledTimes(1);
+                    expect(browser.keyword).toBe('cat');
+                    expect(renderedNames()).toEqual(['cat2.jpg', 'bird.jpg']);
+                    expect(statusText()).toBe('"cat" · B · All files');
+
+                    // Kept results: no new request
+                    clickSearchItem();
+                    expect(browser.searchApiManager.call).toHaveBeenCalledTimes(1);
+                    expect(renderedNames()).toEqual(['cat9.jpg']);
+                    expect(statusText()).toBe('"cat" · All folders');
+                });
+
+                it('requests the results again when the "Search results" item is clicked before they arrive', () => {
+                    browser.search('cat');
+                    clickFolder('b');
+                    expect(browser.searchApiManager.cancel).toHaveBeenCalled();
+
+                    clickSearchItem();
+                    expect(browser.searchApiManager.call).toHaveBeenCalledTimes(2);
+                    searchCallBack()(respond({ result: [{ src: 'https://x/cat9.jpg', name: 'cat9.jpg' }] }));
+                    expect(renderedNames()).toEqual(['cat9.jpg']);
+                });
+            });
+
+            describe('with searchInFolder', () => {
+                const searchUrl = () => browser.searchApiManager.call.mock.calls.at(-1)[0].url;
+
+                beforeEach(() => {
+                    browser.searchUrl = 'https://example.com/search';
+                    browser.searchInFolder = true;
+                });
+
+                it('searches the selected folder, which stays selected', () => {
+                    mockHelper.dom.utils.addClass.mockClear();
+                    browser.search('Cat');
+                    expect(searchUrl()).toBe('https://example.com/search?keyword=Cat&folder=a');
+                    expect(lastSelectedFolder()).toBe(folder('a'));
+
+                    searchCallBack()(respond({ result: [{ src: 'https://x/cat1.jpg', name: 'cat1.jpg' }] }));
+                    expect(renderedNames()).toEqual(['cat1.jpg']);
+                });
+
+                it('searches every folder through the "Search results" item, and keeps that scope for a new keyword', () => {
+                    browser.search('cat');
+                    expect(statusText()).toBe('"cat" · A');
+
+                    clickSearchItem();
+                    expect(searchUrl()).toBe('https://example.com/search?keyword=cat');
+                    expect(statusText()).toBe('"cat" · All folders');
+                    searchCallBack()(respond({ result: [{ src: 'https://x/cat9.jpg', name: 'cat9.jpg' }] }));
+                    expect(renderedNames()).toEqual(['cat9.jpg']);
+
+                    browser.search('dog');
+                    expect(searchUrl()).toBe('https://example.com/search?keyword=dog');
+                    expect(statusText()).toBe('"dog" · All folders');
+
+                    clickFolder('b');
+                    expect(searchUrl()).toBe('https://example.com/search?keyword=dog&folder=b');
+                    expect(statusText()).toBe('"dog" · B');
+                });
+
+                it('searches a folder clicked during the search with the same keyword, and restores it on clear', () => {
+                    browser.search('Cat');
+                    clickFolder('b');
+                    expect(searchUrl()).toBe('https://example.com/search?keyword=Cat&folder=b');
+                    expect(browser.keyword).toBe('cat');
+                    expect(lastSelectedFolder()).toBe(folder('b'));
+                    expect(browser.items.map((v) => v.name)).toEqual(['cat2.jpg', 'bird.jpg']);
+
+                    searchCallBack()(respond({ result: [{ src: 'https://x/cat2.jpg', name: 'cat2.jpg' }] }));
+                    expect(renderedNames()).toEqual(['cat2.jpg']);
+
+                    handlers.clearSearch();
+                    expect(lastSelectedFolder()).toBe(folder('b'));
+                    expect(renderedNames()).toEqual(['cat2.jpg', 'bird.jpg']);
+                });
+
+                it('keeps the URL folder list of a clicked folder for when the search is cleared', () => {
+                    browser.search('cat');
+                    clickFolder('c');
+                    expect(searchUrl()).toBe('https://example.com/search?keyword=cat&folder=c');
+
+                    listCallBack()(respond({ result: [{ src: 'https://x/c1.jpg', name: 'c1.jpg' }] }));
+                    expect(renderedNames()).toEqual(['cat1.jpg', 'dog.jpg']);
+                    searchCallBack()(respond({ result: [] }));
+                    expect(renderedNames()).toEqual([]);
+
+                    handlers.clearSearch();
+                    expect(renderedNames()).toEqual(['c1.jpg']);
+                });
+
+                it('searches every item when no folder is selected', () => {
+                    browser.close();
+                    browser.directData = [{ src: 'a.jpg', name: 'a.jpg' }];
+                    browser.open();
+                    browser.search('cat');
+                    expect(searchUrl()).toBe('https://example.com/search?keyword=cat');
+                });
+            });
+
+            it('does not hide the side menu button for a server search', () => {
+                browser.searchUrl = 'https://example.com/search';
+                browser.sideOpenBtn.style.display = '';
+                browser.search('cat');
+                expect(browser.sideOpenBtn.style.display).toBe('');
+            });
+        });
+
+        describe('initial list during a server search', () => {
+            const respond = (body) => ({ responseText: JSON.stringify(body) });
+            const searchCallBack = () => browser.searchApiManager.call.mock.calls.at(-1)[0].callBack;
+            const renderedNames = () =>
+                [...browser.list.querySelectorAll('.se-file-name-image:not(.se-file-name-back)')].map((el) => el.textContent);
+            const loading = () => browser.area.querySelector('.se-loading-box').style.display;
+            let handlers;
+            let listCallBack;
+
+            beforeEach(() => {
+                handlers = getEventHandlers(mockEditor.$.eventManager);
+                browser.directData = null;
+                browser.url = 'https://example.com/files';
+                browser.searchUrl = 'https://example.com/search';
+                browser.open();
+                listCallBack = browser.apiManager.call.mock.calls.at(-1)[0].callBack;
+                browser.search('cat');
+            });
+
+            it('keeps the loading box until both requests end', () => {
+                expect(browser.apiManager.cancel).not.toHaveBeenCalled();
+                searchCallBack()(respond({ result: [{ src: 'cat.jpg', name: 'cat.jpg' }] }));
+                expect(loading()).toBe('block');
+                listCallBack(respond({ result: [{ src: 'a.jpg', name: 'a.jpg' }] }));
+                expect(loading()).toBe('none');
+            });
+
+            it('stores a flat list that arrives during the search and shows it on clear', () => {
+                searchCallBack()(respond({ result: [{ src: 'cat.jpg', name: 'cat.jpg' }] }));
+                listCallBack(respond({ result: [{ src: 'a.jpg', name: 'a.jpg' }] }));
+                expect(renderedNames()).toEqual(['cat.jpg']);
+
+                handlers.clearSearch();
+                expect(renderedNames()).toEqual(['a.jpg']);
+            });
+
+            it('loads the default folder of folder data without ending the pending search', () => {
+                listCallBack(
+                    respond({
+                        result: {
+                            a: { name: 'A', _data: [{ src: 'a1.jpg', name: 'a1.jpg' }] },
+                            b: { name: 'B', default: true, _data: [{ src: 'b1.jpg', name: 'b1.jpg' }] }
+                        }
+                    })
+                );
+                expect(browser.items.map((v) => v.name)).toEqual(['b1.jpg']);
+                expect(loading()).toBe('block');
+
+                searchCallBack()(respond({ result: [{ src: 'cat.jpg', name: 'cat.jpg' }] }));
+                expect(renderedNames()).toEqual(['cat.jpg']);
+
+                handlers.clearSearch();
+                expect(renderedNames()).toEqual(['b1.jpg']);
+            });
+        });
+
+        describe('initial folder list during a local search', () => {
+            const respond = (body) => ({ responseText: JSON.stringify(body) });
+            const renderedNames = () =>
+                [...browser.list.querySelectorAll('.se-file-name-image:not(.se-file-name-back)')].map((el) => el.textContent);
+            const lastSelectedFolder = () =>
+                mockHelper.dom.utils.addClass.mock.calls.filter(([, cls]) => cls === 'active').at(-1)?.[0][0];
+
+            it('searches every folder once the folders arrive, as a search after loading does', () => {
+                const handlers = getEventHandlers(mockEditor.$.eventManager);
+                // The default folder is opened with a real click()
+                browser.side.addEventListener('click', handlers.clickSide);
+                browser.directData = null;
+                browser.url = 'https://example.com/files';
+                browser.open();
+                const listCallBack = browser.apiManager.call.mock.calls.at(-1)[0].callBack;
+                browser.search('cat');
+
+                mockHelper.dom.utils.addClass.mockClear();
+                listCallBack(
+                    respond({
+                        result: {
+                            a: { name: 'A', _data: [{ src: 'cat1.jpg', name: 'cat1.jpg' }, { src: 'dog.jpg', name: 'dog.jpg' }] },
+                            b: { name: 'B', _data: [{ src: 'cat2.jpg', name: 'cat2.jpg' }] }
+                        }
+                    })
+                );
+                expect(renderedNames()).toEqual(['cat1.jpg', 'cat2.jpg']);
+                expect(mockHelper.dom.utils.removeClass).toHaveBeenLastCalledWith(expect.anything(), 'active');
+
+                handlers.clearSearch();
+                const defaultFolder = browser.side.querySelector('[data-command="a"]');
+                expect(lastSelectedFolder()).toBe(defaultFolder);
+                expect(renderedNames()).toEqual(['cat1.jpg', 'dog.jpg']);
+            });
         });
     });
 
@@ -802,7 +1383,7 @@ describe('Modules - Browser', () => {
             expect(browser.tagArea.innerHTML).toContain('nature');
         });
 
-        it('should handle empty array data (returns true without drawing)', () => {
+        it('should draw an empty list for empty array data', () => {
             browser.directData = [];
             browser.open();
             expect(browser.items.length).toBe(0);
@@ -869,7 +1450,7 @@ describe('Modules - Browser', () => {
             expect(browser.folderDefaultPath).toContain('/');
         });
 
-        it('should return false for non-array/non-object data (via CallBackGet)', () => {
+        it('should show nullMessage for non-array/non-object data (via CallBackGet)', () => {
             // We can test this through CallBackGet by mocking apiManager
             browser.directData = null;
             browser.url = 'https://example.com/api';
@@ -1155,7 +1736,7 @@ describe('Modules - Browser', () => {
             expect(Object.keys(browser.folders).length).toBeGreaterThan(0);
         });
 
-        it('should set nullMessage when drowItems returns false', () => {
+        it('should show nullMessage for an invalid result', () => {
             const xmlHttp = {
                 responseText: JSON.stringify({
                     result: 'not_valid',
@@ -1166,15 +1747,15 @@ describe('Modules - Browser', () => {
             expect(browser.list.innerHTML).toBe('<p>No results found</p>');
         });
 
-        it('should not set nullMessage when drowItems returns false and no nullMessage', () => {
+        it('should draw an empty list for an invalid result without nullMessage', () => {
             const xmlHttp = {
                 responseText: JSON.stringify({
                     result: 12345
                 })
             };
             callBackGet(xmlHttp);
-            // No nullMessage, so list.innerHTML should not be updated
-            expect(browser.list.innerHTML).not.toBe('<p>No results found</p>');
+            expect(browser.items).toEqual([]);
+            expect(browser.list.innerHTML).toBe('');
         });
 
         it('should throw error on JSON parse failure', () => {
@@ -1212,7 +1793,7 @@ describe('Modules - Browser', () => {
                 responseText: JSON.stringify({ result: [] })
             };
             callBackGet(xmlHttp);
-            // Empty array returns true from drowItems
+            expect(browser.items).toEqual([]);
         });
     });
 

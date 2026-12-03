@@ -160,6 +160,37 @@ describe('Plugins - Browser - ImageGallery', () => {
                     true
                 );
             });
+
+            it('should insert an inline image when the image plugin format type is inline', () => {
+                const mockTarget = {
+                    getAttribute: jest.fn((attr) => {
+                        if (attr === 'data-name') return 'test-image.jpg';
+                        if (attr === 'data-command') return '/path/to/image.jpg';
+                        return '';
+                    }),
+                    alt: 'Test image'
+                };
+                kernel.plugins.image.createInline = jest.fn();
+                // modalInit applies `defaultFormatType: 'inline'`
+                kernel.plugins.image.modalInit = jest.fn(() => {
+                    kernel.plugins.image.as = 'inline';
+                });
+
+                imageGallery.open();
+                const browserOptions = require('../../../../src/modules/contract').Browser.mock.calls[0][2];
+                browserOptions.selectorHandler(mockTarget);
+
+                expect(kernel.plugins.image.create).not.toHaveBeenCalled();
+                expect(kernel.plugins.image.createInline).toHaveBeenCalledWith(
+                    '/path/to/image.jpg',
+                    null,
+                    '100%',
+                    '',
+                    { name: 'test-image.jpg', size: 0 },
+                    'Test image',
+                    true
+                );
+            });
         });
     });
 
