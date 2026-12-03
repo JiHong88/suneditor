@@ -354,6 +354,77 @@ describe('Plugins - Command - FileUpload', () => {
         });
     });
 
+    describe('select method without custom-as control', () => {
+        beforeEach(() => {
+            fileUpload = new FileUpload(kernel, {
+                uploadUrl: '/api/upload',
+                controls: [['align', 'edit', 'custom-download', 'copy', 'remove']]
+            });
+            mockFigure.controller = { form: { querySelector: jest.fn().mockReturnValue(null) } };
+        });
+
+        it('should still open the figure controller for a box file', () => {
+            const mockTarget = { parentElement: { tagName: 'FIGURE' } };
+            require('../../../../src/helper').dom.check.isFigure.mockReturnValue(true);
+
+            fileUpload.componentSelect(mockTarget);
+
+            expect(mockFigure.open).toHaveBeenCalledWith(mockTarget, expect.objectContaining({ figureTarget: true }));
+        });
+
+        it('should still open the controller for a link file', () => {
+            const mockTarget = { parentElement: { tagName: 'P' } };
+            require('../../../../src/helper').dom.check.isFigure.mockReturnValue(false);
+
+            const result = fileUpload.componentSelect(mockTarget);
+
+            expect(mockFigure.controllerOpen).toHaveBeenCalledWith(mockTarget, { isWWTarget: true });
+            expect(result).toBe(true);
+        });
+
+        it('should not throw when the figure has no controller (controls: [])', () => {
+            mockFigure.controller = null;
+            const mockTarget = { parentElement: { tagName: 'P' } };
+            require('../../../../src/helper').dom.check.isFigure.mockReturnValue(false);
+
+            expect(() => fileUpload.componentSelect(mockTarget)).not.toThrow();
+            expect(mockFigure.controllerOpen).toHaveBeenCalled();
+        });
+    });
+
+    describe('onFilePasteAndDrop acceptedFormats matching', () => {
+        const create = (acceptedFormats) => {
+            const inst = new FileUpload(kernel, { uploadUrl: '/api/upload', acceptedFormats });
+            jest.spyOn(inst, 'submitFile').mockResolvedValue(true);
+            return inst;
+        };
+
+        it.each([
+            ['image/*, .pdf, .docx', { type: 'image/png', name: 'a.png' }],
+            ['image/*, .pdf, .docx', { type: 'application/pdf', name: 'doc.PDF' }],
+            ['image/*, .pdf, .docx', { type: '', name: 'report.docx' }],
+            ['image/*,.pdf', { type: 'image/jpeg', name: 'a.jpg' }],
+            ['application/pdf', { type: 'application/pdf', name: 'x' }],
+            ['IMAGE/*', { type: 'image/gif', name: 'a.gif' }]
+        ])('accepts %p for %p', (formats, file) => {
+            const inst = create(formats);
+            inst.onFilePasteAndDrop({ file });
+            expect(inst.submitFile).toHaveBeenCalledWith([file]);
+        });
+
+        it.each([
+            ['image/*, .pdf, .docx', { type: 'video/mp4', name: 'a.mp4' }],
+            ['image/*, .pdf, .docx', { type: '', name: 'notes.md' }],
+            ['.pdf', { type: '', name: 'unknown.xyz' }],
+            ['image/*', { type: '', name: 'a' }],
+            ['application/pdf', { type: 'application/pdfx', name: 'x' }]
+        ])('rejects %p for %p', (formats, file) => {
+            const inst = create(formats);
+            inst.onFilePasteAndDrop({ file });
+            expect(inst.submitFile).not.toHaveBeenCalled();
+        });
+    });
+
     describe('onFilePasteAndDrop method', () => {
         beforeEach(() => {
             const pluginOptions = {
@@ -1123,63 +1194,31 @@ describe('Plugins - Command - FileUpload', () => {
             expect(kernel.$.component.select).not.toHaveBeenCalled();
         });
 
-        it('should add a line after insertion when isLast=true and no componentInsertBehavior', () => {
-            fileUpload.as = 'box';
-            const mockFile = { name: 'test.pdf', size: 1000 };
-            const { Figure } = require('../../../../src/modules/contract');
-            const mockContainer = { tagName: 'FIGURE' };
-            Figure.CreateContainer.mockReturnValue({ container: mockContainer });
-            kernel.component.insert.mockReturnValue(true);
+        it.each(['auto', 'select', 'line', 'none'])(
+            'should leave insertBehavior "%s" to component.insert and not re-select afterwards (box mode)',
+            (behavior) => {
+                fileUpload.as = 'box';
+                fileUpload.insertBehavior = behavior;
+                const mockFile = { name: 'test.pdf', size: 1000 };
+                const { Figure } = require('../../../../src/modules/contract');
+                const mockContainer = { tagName: 'FIGURE' };
+                Figure.CreateContainer.mockReturnValue({ container: mockContainer });
+                kernel.component.insert.mockReturnValue(true);
+                kernel.$.options.set('componentInsertBehavior', 'auto');
 
-            // componentInsertBehavior is falsy (undefined/null) by default in the mock options
-            const mockLine = { nodeType: 1 };
-            kernel.$.format.addLine.mockReturnValue(mockLine);
+                fileUpload.create('/path/to/test.pdf', mockFile, true);
 
-            fileUpload.create('/path/to/test.pdf', mockFile, true);
+                expect(kernel.component.insert).toHaveBeenCalledWith(mockContainer, {
+                    scrollTo: true,
+                    insertBehavior: behavior
+                });
+                // component.insert owns the post-insert behavior; a second select would override 'line'/'none'/'auto'
+                expect(kernel.$.component.select).not.toHaveBeenCalled();
+                expect(kernel.$.format.addLine).not.toHaveBeenCalled();
 
-            expect(kernel.$.format.addLine).toHaveBeenCalledWith(mockContainer, null);
-            expect(kernel.$.selection.setRange).toHaveBeenCalledWith(mockLine, 0, mockLine, 0);
-        });
-
-        it('should not setRange when addLine returns null (isLast=true, no componentInsertBehavior)', () => {
-            fileUpload.as = 'box';
-            const mockFile = { name: 'test.pdf', size: 1000 };
-            const { Figure } = require('../../../../src/modules/contract');
-            Figure.CreateContainer.mockReturnValue({ container: { tagName: 'FIGURE' } });
-            kernel.component.insert.mockReturnValue(true);
-
-            // addLine returns null
-            kernel.$.format.addLine.mockReturnValue(null);
-
-            fileUpload.create('/path/to/test.pdf', mockFile, true);
-
-            expect(kernel.$.format.addLine).toHaveBeenCalled();
-            // setRange should not be called when line is null
-            expect(kernel.$.selection.setRange).not.toHaveBeenCalled();
-        });
-
-        it('should select component when isLast=true and componentInsertBehavior is set', () => {
-            fileUpload.as = 'box';
-            const mockFile = { name: 'test.pdf', size: 1000 };
-            const { Figure } = require('../../../../src/modules/contract');
-
-            const mockAnchorEl = { tagName: 'A' };
-            const { dom } = require('../../../../src/helper');
-            dom.utils.createElement.mockReturnValue(mockAnchorEl);
-
-            Figure.CreateContainer.mockReturnValue({ container: { tagName: 'FIGURE' } });
-            kernel.component.insert.mockReturnValue(true);
-
-            // Set componentInsertBehavior option
-            kernel.$.options.set('componentInsertBehavior', 'auto');
-
-            fileUpload.create('/path/to/test.pdf', mockFile, true);
-
-            expect(kernel.$.component.select).toHaveBeenCalledWith(mockAnchorEl, FileUpload.key);
-
-            // Reset
-            kernel.$.options.set('componentInsertBehavior', undefined);
-        });
+                kernel.$.options.set('componentInsertBehavior', undefined);
+            }
+        );
 
         it('should use URL as name when file.name is not provided', () => {
             fileUpload.as = 'link';

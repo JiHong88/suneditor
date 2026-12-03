@@ -87,7 +87,11 @@ class FileUpload extends PluginCommand {
 			this.input.setAttribute('multiple', 'multiple');
 		}
 
-		this.#acceptedCheck = this.acceptedFormats.split(', ');
+		this.#acceptedCheck = this.acceptedFormats
+			.toLowerCase()
+			.split(',')
+			.map((v) => v.trim())
+			.filter(Boolean);
 
 		// figure
 		const customItems = {
@@ -154,15 +158,7 @@ class FileUpload extends PluginCommand {
 	 * @type {SunEditor.Hook.Event.OnFilePasteAndDrop}
 	 */
 	onFilePasteAndDrop({ file }) {
-		const fileType = file.type;
-		if (
-			!this.#acceptedCheck.some((format) => {
-				if (format.startsWith('*')) return true;
-				if (format.startsWith(fileType)) return true;
-			})
-		) {
-			return;
-		}
+		if (!isAcceptedFile(this.#acceptedCheck, file)) return;
 
 		this.submitFile([file]);
 		this.$.focusManager.focus();
@@ -192,12 +188,13 @@ class FileUpload extends PluginCommand {
 	componentSelect(target) {
 		this.#element = target;
 
-		const asBtn = this.figure.controller.form.querySelector('[data-command="__c__as"]');
-		if (!asBtn) return;
+		const asBtn = this.figure.controller?.form.querySelector('[data-command="__c__as"]');
 
 		if (dom.check.isFigure(target.parentElement)) {
-			asBtn.innerHTML = this.$.icons.reduction + dom.utils.createTooltipInner(this.$.lang.asLink);
-			asBtn.setAttribute('data-value', 'link');
+			if (asBtn) {
+				asBtn.innerHTML = this.$.icons.reduction + dom.utils.createTooltipInner(this.$.lang.asLink);
+				asBtn.setAttribute('data-value', 'link');
+			}
 			this.figure.open(target, {
 				nonResizing: true,
 				nonSizeInfo: true,
@@ -207,8 +204,10 @@ class FileUpload extends PluginCommand {
 				nonDragHandle: false,
 			});
 		} else {
-			asBtn.innerHTML = this.$.icons.expansion + dom.utils.createTooltipInner(this.$.lang.asBlock);
-			asBtn.setAttribute('data-value', 'box');
+			if (asBtn) {
+				asBtn.innerHTML = this.$.icons.expansion + dom.utils.createTooltipInner(this.$.lang.asBlock);
+				asBtn.setAttribute('data-value', 'box');
+			}
 			this.figure.controllerOpen(target, { isWWTarget: true });
 			return true;
 		}
@@ -417,16 +416,6 @@ class FileUpload extends PluginCommand {
 			})
 		) {
 			this.$.focusManager.focus();
-			return;
-		}
-
-		if (!isLast) return;
-
-		if (!this.$.options.get('componentInsertBehavior')) {
-			const line = this.$.format.addLine(figure.container, null);
-			if (line) this.$.selection.setRange(line, 0, line, 0);
-		} else {
-			this.$.component.select(a, FileUpload.key);
 		}
 	}
 
@@ -486,6 +475,25 @@ class FileUpload extends PluginCommand {
 		const eventTarget = dom.query.getEventTarget(e);
 		await this.submitFile(eventTarget.files);
 	}
+}
+
+/**
+ * @description Checks a file against `accept`-style tokens (same semantics as `<input type="file" accept>`).
+ * - `*`: any file / `.ext`: file name extension / `type/*`: MIME prefix / otherwise exact MIME type.
+ * @param {Array<string>} tokens - Lower-cased, trimmed `acceptedFormats` tokens
+ * @param {File} file - The pasted or dropped file
+ * @returns {boolean}
+ */
+function isAcceptedFile(tokens, file) {
+	const type = (file.type || '').toLowerCase();
+	const name = (file.name || '').toLowerCase();
+
+	return tokens.some((token) => {
+		if (token === '*' || token === '*/*') return true;
+		if (token.startsWith('.')) return name.endsWith(token);
+		if (token.endsWith('/*')) return type.startsWith(token.slice(0, -1));
+		return type === token;
+	});
 }
 
 /**
