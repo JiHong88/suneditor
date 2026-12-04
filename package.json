@@ -118,7 +118,7 @@
 		"eslint-plugin-prettier": "^5.5.4",
 		"eslint-plugin-simple-import-sort": "^12.1.1",
 		"file-loader": "^6.2.0",
-		"glob": "^11.0.3",
+		"glob": "^15.0.0",
 		"html-webpack-plugin": "^5.6.4",
 		"http-server": "^14.1.1",
 		"jest": "^30.2.0",
