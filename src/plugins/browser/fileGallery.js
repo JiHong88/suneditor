@@ -53,9 +53,6 @@ class FileGallery extends PluginBrowser {
 		this.title = this.$.lang.fileGallery;
 		this.icon = 'file_gallery';
 
-		// members
-		this.onSelectfunction = null;
-
 		// modules
 		const thumbnail =
 			typeof pluginOptions.thumbnail === 'string' ? pluginOptions.thumbnail : this.$.icons.file_thumbnail;
@@ -79,8 +76,7 @@ class FileGallery extends PluginBrowser {
 	 * @type {PluginBrowser['open']}
 	 */
 	open(onSelectfunction) {
-		this.onSelectfunction = onSelectfunction;
-		this.browser.open();
+		this.browser.open({ onSelectfunction });
 	}
 
 	/**
@@ -88,7 +84,6 @@ class FileGallery extends PluginBrowser {
 	 * @type {PluginBrowser['close']}
 	 */
 	close() {
-		this.onSelectfunction = null;
 		this.browser.close();
 	}
 
@@ -97,12 +92,7 @@ class FileGallery extends PluginBrowser {
 	 * @param {HTMLElement} target - Target element
 	 */
 	#SetItem(target) {
-		if (this.onSelectfunction) {
-			this.onSelectfunction(target);
-		} else {
-			const file = { name: target.getAttribute('data-name'), size: 0 };
-			this.$.plugins.fileUpload.create(target.getAttribute('data-command'), file, true);
-		}
+		this.$.plugins.fileUpload.insertFromBrowser(target);
 	}
 }
 

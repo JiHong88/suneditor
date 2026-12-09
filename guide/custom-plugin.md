@@ -419,8 +419,10 @@ class MyGallery extends PluginBrowser {
 		this.browser = new Browser(this, this.$ /* browser config */);
 	}
 
-	open(onSelectFunction) {
-		this.browser.open(onSelectFunction);
+	// onSelectfunction: optional picker callback; the selected item goes to it instead of being inserted.
+	// The Browser keeps it for this open only.
+	open(onSelectfunction) {
+		this.browser.open({ onSelectfunction });
 	}
 
 	close() {
@@ -981,11 +983,12 @@ For plugins using the `HueSlider` module.
 
 #### ModuleBrowser
 
-For plugins using the `Browser` module.
+For plugins using the `Browser` module, and for plugins that insert its items.
 
-| Hook            | Required | When Called    | Return |
-| --------------- | -------- | -------------- | ------ |
-| `browserInit()` | No       | Browser opened | `void` |
+| Hook                      | Required | When Called                                                    | Return                     |
+| ------------------------- | -------- | -------------------------------------------------------------- | -------------------------- |
+| `browserInit()`           | No       | Browser opened                                                 | `void`                     |
+| `insertFromBrowser(item)` | No       | An item picked in a gallery or `fileBrowser` is to be inserted | `void \| Promise<boolean>` |
 
 ### Component Hooks (`EditorComponent` Interface)
 

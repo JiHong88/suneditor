@@ -391,6 +391,15 @@ class Audio_ extends PluginModal {
 	}
 
 	/**
+	 * @hook Modules.Browser
+	 * @type {SunEditor.Hook.Browser.Insert}
+	 */
+	insertFromBrowser(item) {
+		this.modalInit();
+		return this.submitURL(item.getAttribute('data-command'));
+	}
+
+	/**
 	 * @description Create an `audio` component using the provided url.
 	 * @param {string} url File url
 	 * @returns {Promise<boolean>}

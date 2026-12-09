@@ -75,6 +75,8 @@ class Browser {
 
 	#loading;
 	#globalEventHandler;
+	/** @type {?(target: HTMLElement) => *} Picker callback of the current `open()`, called instead of `selectorHandler` */
+	#onSelect = null;
 
 	/** @type {Array<BrowserFile>} */
 	#allItems = [];
@@ -246,6 +248,8 @@ class Browser {
 	/**
 	 * @description Open a file browser plugin
 	 * @param {Object} [params={}]
+	 * @param {?(target: HTMLElement) => *} [params.onSelectfunction] - Picker callback for this open only, called with the
+	 * clicked item instead of `selectorHandler` (bound to the host). Cleared on close.
 	 * @param {string} [params.listClass] - Class name of list div. If not, use `this.listClass`.
 	 * @param {string} [params.title] - File browser window title. If not, use `this.title`.
 	 * @param {string} [params.url] - File server url. If not, use `this.url`.
@@ -253,6 +257,9 @@ class Browser {
 	 * @example
 	 * // Open with default settings (configured at construction):
 	 * this.browser.open();
+	 *
+	 * // Open as a picker: the clicked item goes to the callback instead of being inserted
+	 * this.browser.open({ onSelectfunction: (item) => setUrl(item.getAttribute('data-command')) });
 	 *
 	 * // Open with runtime overrides:
 	 * this.browser.open({
@@ -262,6 +269,7 @@ class Browser {
 	 * });
 	 */
 	open(params = {}) {
+		this.#onSelect = params.onSelectfunction ?? null;
 		this.#addGlobalEvent();
 
 		const listClassName = params.listClass || this.listClass;
@@ -313,6 +321,7 @@ class Browser {
 		this.#$.ui.opendBrowser = null;
 		this.sideInner = null;
 
+		this.#onSelect = null;
 		this.host.browserInit?.();
 	}
 
@@ -911,8 +920,10 @@ class Browser {
 		const target = dom.query.getCommandTarget(eventTarget);
 		if (!target) return;
 
+		const onSelect = this.#onSelect;
 		this.close();
-		this.selectorHandler(target);
+		if (typeof onSelect === 'function') onSelect.call(this.host, target);
+		else this.selectorHandler(target);
 	}
 
 	/**

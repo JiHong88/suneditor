@@ -8,6 +8,55 @@ import VideoSizeService from './services/video.size';
 import VideoUploadService from './services/video.upload';
 import { CreateHTML_modal } from './render/video.html';
 
+const IFRAME_CODE = /<iframe[\s>][\s\S]*<\/iframe>/i;
+
+/**
+ * @description Splits a URL (with or without protocol) into its host, path segments, query pairs and hash.
+ * @param {string} url - The URL.
+ * @returns {{host: string, segments: Array<string>, params: Array<[string, string|undefined]>, hash: string}}
+ */
+function ParseUrl(url) {
+	const [, host = '', path = '', search = '', hash = ''] =
+		/^(?:[a-z][a-z0-9+.-]*:)?\/*([^/?#]*)([^?#]*)(?:\?([^#]*))?(#.*)?$/i.exec(url.trim()) || [];
+
+	return {
+		host,
+		segments: path.split('/').filter(Boolean),
+		params: search
+			.split('&')
+			.filter(Boolean)
+			.map((pair) => {
+				const eq = pair.indexOf('=');
+				return /** @type {[string, string|undefined]} */ (
+					eq === -1 ? [pair, undefined] : [pair.slice(0, eq), pair.slice(eq + 1)]
+				);
+			}),
+		hash,
+	};
+}
+
+/**
+ * @description Tests a URL from its start: a `g`/`y` pattern's `test()` resumes from `lastIndex`,
+ * - so checking it repeatedly would alternate between a match and no match.
+ * @param {RegExp} pattern - The pattern (its flags are kept, so a `y` pattern stays anchored).
+ * @param {string} url - The URL.
+ * @returns {boolean}
+ */
+function TestPattern(pattern, url) {
+	if (pattern.global || pattern.sticky) pattern.lastIndex = 0;
+	return pattern.test(url);
+}
+
+/**
+ * @description Converts a YouTube share time (`42`, `42s`, `1m30s`, `1h2m3s`) to seconds.
+ * @param {string|undefined} value - The `t` value.
+ * @returns {number} Seconds (`0` if the value is not a time).
+ */
+function YoutubeTimeToSeconds(value) {
+	const time = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/i.exec(value || '');
+	return time ? (Number(time[1]) || 0) * 3600 + (Number(time[2]) || 0) * 60 + (Number(time[3]) || 0) : 0;
+}
+
 /**
  * @typedef {Object} VideoPluginOptions
  * @property {boolean} [canResize=true] - Whether the video element can be resized.
@@ -61,7 +110,7 @@ import { CreateHTML_modal } from './render/video.html';
  * ```
  * @property {Object<string, {pattern: RegExp, action: (url: string) => string, tag: string}>} [embedQuery] - Custom embed service definitions (see `EmbedPluginOptions.embedQuery`).
  * @property {Array<RegExp>} [urlPatterns] - Additional URL patterns for video embedding.
- * @property {Array<string>} [extensions] - Additional file extensions to be recognized for video uploads.
+ * @property {Array<string>} [extensions] - Additional file extensions (e.g. `".m3u8"`) whose `IFRAME` `src` is recognized as a video.
  * @property {SunEditor.Module.Figure.Controls} [controls] - Figure controls.
  * @property {SunEditor.ComponentInsertType} [insertBehavior] - Component insertion behavior for selection and cursor placement.
  * - [default: `options.get('componentInsertBehavior')`]
@@ -96,6 +145,8 @@ class Video extends PluginModal {
 		if (/^(VIDEO)$/i.test(node?.nodeName)) {
 			return node;
 		} else if (/^(IFRAME)$/i.test(node?.nodeName)) {
+			if (node.closest?.('.se-embed-container')) return null;
+			if (node.closest?.('.se-video-container')) return node;
 			return this.#checkContentType(/** @type {HTMLIFrameElement} */ (node).src) ? node : null;
 		}
 		return null;
@@ -110,12 +161,28 @@ class Video extends PluginModal {
 		url = url?.toLowerCase() || '';
 		if (
 			this.#extensions.some((ext) => url.endsWith(ext)) ||
-			this.#urlPatterns.some((pattern) => pattern.test(url))
+			this.#urlPatterns.some((pattern) => TestPattern(pattern, url))
 		) {
 			return true;
 		}
 
 		return false;
+	}
+
+	/**
+	 * @description Appends the items missing from the shared static list (compared by string form),
+	 * - so re-created editors do not grow it.
+	 * @param {Array<*>} target - `Video.#extensions` or `Video.#urlPatterns`.
+	 * @param {Array<*>} [items] - Items to add.
+	 */
+	static #mergeUnique(target, items) {
+		const keys = new Set(target.map(String));
+		for (const item of items) {
+			const key = String(item);
+			if (!item || keys.has(key)) continue;
+			keys.add(key);
+			target.push(item);
+		}
 	}
 
 	static #extensions = ['.mp4', '.avi', '.mov', '.webm', '.flv', '.mkv', '.m4v', '.ogv'];
@@ -235,7 +302,7 @@ class Video extends PluginModal {
 
 		this.query = {
 			youtube: {
-				pattern: /youtu\.?be/i,
+				pattern: /^(?:https?:)?\/*(?:[a-z0-9-]+\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\//i,
 				action: (url) => {
 					url = this.convertUrlYoutube(url);
 					return converter.addUrlQuery(url, this.pluginOptions.query_youtube);
@@ -243,7 +310,7 @@ class Video extends PluginModal {
 				tag: 'iframe',
 			},
 			vimeo: {
-				pattern: /vimeo\.com/i,
+				pattern: /^(?:https?:)?\/*(?:[a-z0-9-]+\.)?vimeo\.com\//i,
 				action: (url) => {
 					url = this.convertUrlVimeo(url);
 					return converter.addUrlQuery(url, this.pluginOptions.query_vimeo);
@@ -253,12 +320,49 @@ class Video extends PluginModal {
 			...pluginOptions.embedQuery,
 		};
 
+		const services = {
+			dailymotion: {
+				pattern:
+					/^(?:https?:)?\/*(?:(?:[a-z0-9-]+\.)?dailymotion\.com\/(?:embed\/)?video\/|dai\.ly\/|geo\.dailymotion\.com\/player(?:\/[^/?#]+)?\.html\?(?:[^#]*&)?video=)([a-z0-9]+)/i,
+				action: (url) =>
+					`https://www.dailymotion.com/embed/video/${url.match(services.dailymotion.pattern)[1]}`,
+				tag: 'iframe',
+			},
+			tiktok: {
+				pattern:
+					/^(?:https?:)?\/*(?:[a-z0-9-]+\.)?tiktok\.com\/(?:@[^/?#]+\/video|embed(?:\/v2)?|player\/v1)\/(\d+)/i,
+				action: (url) => `https://www.tiktok.com/embed/v2/${url.match(services.tiktok.pattern)[1]}`,
+				tag: 'iframe',
+			},
+			loom: {
+				pattern: /^(?:https?:)?\/*(?:[a-z0-9-]+\.)?loom\.com\/(?:share|embed)\/([a-f0-9]+)/i,
+				action: (url) => `https://www.loom.com/embed/${url.match(services.loom.pattern)[1]}`,
+				tag: 'iframe',
+			},
+			wistia: {
+				pattern:
+					/^(?:https?:)?\/*(?:[a-z0-9-]+\.)?(?:wistia\.(?:com|net)|wi\.st)\/(?:medias|embed\/(?:iframe|medias))\/([a-z0-9]+)/i,
+				action: (url) => `https://fast.wistia.net/embed/iframe/${url.match(services.wistia.pattern)[1]}`,
+				tag: 'iframe',
+			},
+		};
+
+		for (const key in services) {
+			if (!(key in this.query)) this.query[key] = services[key];
+		}
+
 		const urlPatterns = [];
 		for (const key in this.query) {
 			urlPatterns.push(this.query[key].pattern);
 		}
-		Video.#extensions = Video.#extensions.concat(this.pluginOptions.extensions || []);
-		Video.#urlPatterns = Video.#urlPatterns.concat(pluginOptions.urlPatterns || []);
+
+		Video.#mergeUnique(
+			Video.#extensions,
+			Array.isArray(pluginOptions.extensions)
+				? pluginOptions.extensions.map((e) => String(e).toLowerCase())
+				: null,
+		);
+		Video.#mergeUnique(Video.#urlPatterns, urlPatterns.concat(pluginOptions.urlPatterns || []));
 
 		/** @type {VideoState} */
 		this.state = {
@@ -397,7 +501,6 @@ class Video extends PluginModal {
 		/** @type {HTMLInputElement} */ (
 			this.modal.form.querySelector('input[name="suneditor_video_radio"][value="none"]')
 		).checked = true;
-		this.#nonResizing = false;
 
 		this.sizeService.init();
 	}
@@ -465,7 +568,7 @@ class Video extends PluginModal {
 		const query = this.query;
 		for (const key in query) {
 			const service = query[key];
-			if (service.pattern.test(url)) {
+			if (TestPattern(service.pattern, url)) {
 				return {
 					origin: url,
 					url: service.action(url),
@@ -479,32 +582,93 @@ class Video extends PluginModal {
 
 	/**
 	 * @description Converts a YouTube URL into an embeddable URL.
-	 * - If the URL does not start with `"http"`, it prepends `"https://"`.
-	 * - It also replaces `"watch?v="` with the embed path.
+	 * - Reads the video id from `watch?v=`, `watch/`, `youtu.be/`, `embed/`, `shorts/`, `live/`, `v/` or `e/` (`playlist?list=` -> `videoseries`).
+	 * - Converts the start time to `start=<seconds>` (the only form the embed player reads): `start=`, then the share time `t=`,
+	 * - `time_continue=`, or a legacy `#t=` hash (`42`, `42s`, `1m30s`). Share-only parameters (`si`, `feature`, ...) and the hash are dropped.
+	 * - Keeps the `youtube-nocookie.com` host. A URL without a video id (channel, handle, ...) is kept as the same page,
+	 *   as an absolute `https://` URL.
 	 * @param {string} url - The original YouTube URL.
 	 * @returns {string} The converted YouTube embed URL.
 	 */
 	convertUrlYoutube(url) {
-		if (!/^http/.test(url)) url = 'https://' + url;
-		url = url.replace('watch?v=', '');
-		if (!/^\/\/.+\/embed\//.test(url)) {
-			url = url.replace(url.match(/\/\/.+\//)[0], '//www.youtube.com/embed/').replace('&', '?&');
+		const { host, segments, params, hash } = ParseUrl(url);
+		const param = (key) => params.find(([k]) => k === key)?.[1];
+
+		let id = '';
+		if (/(?:^|\.)youtu\.be$/i.test(host)) id = segments[0];
+		else if (/^(?:embed|shorts|live|v|e)$/i.test(segments[0])) id = segments[1];
+		else if (/^watch$/i.test(segments[0])) id = param('v') || segments[1];
+		else if (/^playlist$/i.test(segments[0]) && param('list')) id = 'videoseries';
+
+		if (!id) return 'https://' + url.trim().replace(/^(?:https?:)?\/*/i, '');
+
+		const start =
+			YoutubeTimeToSeconds(param('start')) ||
+			YoutubeTimeToSeconds(param('t')) ||
+			YoutubeTimeToSeconds(param('time_continue')) ||
+			YoutubeTimeToSeconds(/^#(?:.*&)?t=([^&]*)/i.exec(hash)?.[1]);
+
+		const query = [];
+		let startAdded = false;
+		for (const [key, value] of params) {
+			if (/^(?:v|si|feature|pp|app|ab_channel)$/i.test(key)) continue;
+
+			if (key === 'start' || key === 't' || key === 'time_continue') {
+				if (start > 0 && !startAdded) query.push('start=' + start);
+				startAdded = true;
+				continue;
+			}
+
+			query.push(value === undefined ? key : `${key}=${value}`);
 		}
-		return url;
+
+		if (start > 0 && !query.includes('start=' + start)) query.push('start=' + start);
+
+		const origin = /youtube-nocookie\.com$/i.test(host)
+			? 'https://www.youtube-nocookie.com'
+			: 'https://www.youtube.com';
+
+		return `${origin}/embed/${id}${query.length ? '?' + query.join('&') : ''}`;
 	}
 
 	/**
 	 * @description Converts a Vimeo URL into an embeddable URL.
-	 * - Removes any trailing slash and extracts the video ID from the URL.
+	 * - The video id follows `video/` (`showcase/<n>/video/<id>`, `album/<n>/video/<id>`), is the first path segment
+	 *   (`vimeo.com/<id>`), otherwise it is the last numeric path segment (`channels/<name>/<id>`).
+	 * - The hash of an unlisted video (`vimeo.com/<id>/<hash>`) becomes `h=<hash>`.
+	 * - A live event (`event/<id>`) or a showcase (`showcase/<id>`) keeps its own embed page: `vimeo.com/<event|showcase>/<id>/embed`.
 	 * @param {string} url - The original Vimeo URL.
 	 * @returns {string} The converted Vimeo embed URL.
 	 */
 	convertUrlVimeo(url) {
-		if (url.endsWith('/')) {
-			url = url.slice(0, -1);
+		const { segments, params, hash } = ParseUrl(url);
+
+		const isId = (seg) => /^\d+$/.test(seg || '');
+		const isHash = (seg) => /^[0-9a-f]{6,}$/i.test(seg || '');
+		const query = params
+			.filter(([key]) => key !== 'share')
+			.map(([key, value]) => (value === undefined ? key : `${key}=${value}`));
+		const search = () => (query.length ? '?' + query.join('&') : '');
+
+		const afterVideo = segments.findIndex((seg, i) => /^videos?$/i.test(seg) && isId(segments[i + 1]));
+
+		if (afterVideo === -1 && /^(?:event|showcase)$/i.test(segments[0]) && isId(segments[1])) {
+			const eventHash = /^event$/i.test(segments[0]) && [segments[2], segments[3]].find(isHash);
+			const path = `${segments[0].toLowerCase()}/${segments[1]}/embed${eventHash ? '/' + eventHash : ''}`;
+			return `https://vimeo.com/${path}${search()}${hash}`;
 		}
-		url = 'https://player.vimeo.com/video/' + url.slice(url.lastIndexOf('/') + 1);
-		return url;
+
+		let index = afterVideo !== -1 ? afterVideo + 1 : isId(segments[0]) ? 0 : -1;
+		for (let i = segments.length - 1; index === -1 && i >= 0; i--) {
+			if (isId(segments[i])) index = i;
+		}
+
+		if (index === -1) return 'https://player.vimeo.com/video/' + (segments.at(-1) || '');
+
+		const unlistedHash = segments[index + 1];
+		if (isHash(unlistedHash) && !params.some(([key]) => key === 'h')) query.unshift('h=' + unlistedHash);
+
+		return `https://player.vimeo.com/video/${segments[index]}${search()}${hash}`;
 	}
 
 	/**
@@ -545,15 +709,17 @@ class Video extends PluginModal {
 
 		/** update */
 		if (isUpdate) {
+			const requested = oFrame;
 			oFrame = this.#element;
 			if (oFrame.src !== src) {
-				const processUrl = this.findProcessUrl(src);
-				if (/^iframe$/i.test(processUrl?.tag) && !/^iframe$/i.test(oFrame.nodeName)) {
+				const tag =
+					this.findProcessUrl(src)?.tag || (requested && requested !== oFrame ? requested.nodeName : '');
+				if (/^iframe$/i.test(tag) && !/^iframe$/i.test(oFrame.nodeName)) {
 					const newTag = this.createIframeTag();
 					newTag.src = src;
 					oFrame.replaceWith(newTag);
 					this.#element = oFrame = newTag;
-				} else if (/^video$/i.test(processUrl?.tag) && !/^video$/i.test(oFrame.nodeName)) {
+				} else if (/^video$/i.test(tag) && !/^video$/i.test(oFrame.nodeName)) {
 					const newTag = this.createVideoTag();
 					newTag.src = src;
 					oFrame.replaceWith(newTag);
@@ -719,6 +885,26 @@ class Video extends PluginModal {
 	}
 
 	/**
+	 * @hook Modules.Browser
+	 * @type {SunEditor.Hook.Browser.Insert}
+	 */
+	insertFromBrowser(item) {
+		const { defaultWidth: width, defaultHeight: height } = this.pluginOptions;
+		let url = item.getAttribute('data-command');
+		const processUrl = this.findProcessUrl(url);
+		if (processUrl) url = processUrl.url;
+
+		const file = { name: item.getAttribute('data-name'), size: 0 };
+		// default size; `data-thumbnail` becomes the poster.
+		// The item's `frame` decides the tag; without it a service link (YouTube, Vimeo, ...) uses its service tag (iframe).
+		const props = { poster: item.getAttribute('data-thumbnail') };
+		const tag = item.getAttribute('data-frame') || processUrl?.tag || 'video';
+		const frame = /^iframe$/i.test(tag) ? this.createIframeTag(props) : this.createVideoTag(props);
+		this.modalInit();
+		this.create(frame, url, width, height, 'none', false, file, true);
+	}
+
+	/**
 	 * @description Create a `video` component using the provided url.
 	 * @param {string} url File url
 	 * @returns {Promise<boolean>} If return `false`, the file upload will be canceled
@@ -726,10 +912,11 @@ class Video extends PluginModal {
 	async submitURL(url) {
 		if (!(url = this.#linkValue)) return false;
 
-		/** iframe source */
-		if (/^<iframe.*\/iframe>$/.test(url)) {
+		/** iframe source (also an embed code that wraps it, e.g. Vimeo `<div><iframe></iframe></div><script>`) */
+		const isIframeCode = IFRAME_CODE.test(url);
+		if (isIframeCode) {
 			const oIframe = new DOMParser().parseFromString(url, 'text/html').querySelector('iframe');
-			url = oIframe.src;
+			url = oIframe?.getAttribute('src')?.trim() || '';
 			if (url.length === 0) return false;
 		}
 
@@ -743,8 +930,9 @@ class Video extends PluginModal {
 
 		const handler = function (infos, newInfos) {
 			infos = newInfos || infos;
+			const tag = infos.process?.tag || (isIframeCode ? 'iframe' : 'video');
 			this.create(
-				this[/^iframe$/i.test(infos.process?.tag) ? 'createIframeTag' : 'createVideoTag'](),
+				/^iframe$/i.test(tag) ? this.createIframeTag() : this.createVideoTag(),
 				infos.url,
 				infos.inputWidth,
 				infos.inputHeight,
@@ -938,7 +1126,7 @@ class Video extends PluginModal {
 		/** @type {HTMLInputElement} */
 		const eventTarget = dom.query.getEventTarget(e);
 		const value = eventTarget.value.trim();
-		if (/^<iframe.*\/iframe>$/.test(value)) {
+		if (IFRAME_CODE.test(value)) {
 			this.#linkValue = value;
 			this.previewSrc.textContent = '<IFrame :src=".."></IFrame>';
 		} else {

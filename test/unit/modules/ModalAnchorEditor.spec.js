@@ -14,6 +14,8 @@ jest.mock('../../../src/modules/manager/FileManager', () => {
 	return jest.fn().mockImplementation(() => ({
 		upload: jest.fn(),
 		asyncUpload: jest.fn().mockResolvedValue({ responseText: '{"result":[{"url":"http://file.com/f.pdf","name":"f.pdf"}]}' }),
+		getSize: jest.fn().mockReturnValue(0),
+		checkUploadSize: jest.fn().mockResolvedValue(true),
 	}));
 });
 
@@ -333,6 +335,74 @@ describe('ModalAnchorEditor', () => {
 			});
 			const anchor = document.createElement('a');
 			anchor.href = 'https://test.com';
+			anchor.rel = 'noopener';
+			ae.set(anchor);
+			ae.on(true);
+			expect(ae.currentRel).toEqual(['noopener']);
+		});
+
+		it('should keep an existing rel on update when relList is not set', () => {
+			const $ = createDeps();
+			const ae = new ModalAnchorEditor($, createModalForm(), {});
+			const anchor = document.createElement('a');
+			anchor.href = 'https://test.com';
+			anchor.rel = 'nofollow';
+			ae.set(anchor);
+			ae.on(true);
+			ae.create(false);
+			expect(anchor.getAttribute('rel')).toBe('nofollow');
+		});
+
+		it('should apply defaultRel.default when relList is not set', () => {
+			const $ = createDeps();
+			const ae = new ModalAnchorEditor($, createModalForm(), { defaultRel: { default: 'noopener' } });
+			ae.on(false);
+			ae.linkValue = 'https://test.com';
+			const a = ae.create(false);
+			expect(a.getAttribute('rel')).toBe('noopener');
+		});
+
+		it('should reset a check_new_window rel for the next link when relList is not set', () => {
+			const $ = createDeps();
+			const ae = new ModalAnchorEditor($, createModalForm(), { defaultRel: { check_new_window: 'noreferrer' } });
+			const newWindowHandler = getEventHandlers($).calls.find((c) => c[1] === 'change' && c[0] === ae.newWindowCheck)[2];
+
+			ae.on(false);
+			ae.newWindowCheck.checked = true;
+			newWindowHandler({ target: ae.newWindowCheck });
+			ae.linkValue = 'https://a.com';
+			expect(ae.create(false).getAttribute('rel')).toBe('noreferrer');
+
+			ae.on(false);
+			ae.linkValue = 'https://b.com';
+			expect(ae.create(false).hasAttribute('rel')).toBe(false);
+		});
+
+		it('should apply defaultRel.check_new_window when openNewWindow is checked by default', () => {
+			const $ = createDeps();
+			const ae = new ModalAnchorEditor($, createModalForm(), {
+				relList: ['noopener', 'noreferrer'],
+				openNewWindow: true,
+				defaultRel: { default: 'noopener', check_new_window: 'noreferrer' },
+			});
+			ae.on(false);
+			expect(ae.currentRel).toEqual(['noopener', 'noreferrer']);
+			ae.linkValue = 'https://test.com';
+			const a = ae.create(false);
+			expect(a.target).toBe('_blank');
+			expect(a.getAttribute('rel')).toBe('noopener noreferrer');
+		});
+
+		it('should not apply defaultRel.check_new_window on update', () => {
+			const $ = createDeps();
+			const ae = new ModalAnchorEditor($, createModalForm(), {
+				relList: ['noopener', 'noreferrer'],
+				openNewWindow: true,
+				defaultRel: { default: 'noopener', check_new_window: 'noreferrer' },
+			});
+			const anchor = document.createElement('a');
+			anchor.href = 'https://test.com';
+			anchor.target = '_blank';
 			anchor.rel = 'noopener';
 			ae.set(anchor);
 			ae.on(true);
@@ -1414,6 +1484,63 @@ describe('ModalAnchorEditor', () => {
 			expect(ae.fileManager.asyncUpload).toHaveBeenCalled();
 		});
 
+		function setupLimit(params) {
+			const $ = createDeps();
+			$.eventManager.triggerEvent = jest.fn().mockResolvedValue(NO_EVENT);
+			const ae = new ModalAnchorEditor($, createModalForm(), {
+				relList: [],
+				defaultRel: {},
+				enableFileUpload: true,
+				uploadUrl: '/upload',
+				...params,
+			});
+			const fileChangeHandler = getEventHandlers($).calls[0][2];
+			const file = new File(['0123456789'], 'test.txt', { type: 'text/plain' }); // 10 bytes
+			Object.defineProperty(ae.input, 'files', { value: [file], writable: true });
+			return { ae, $, fileChangeHandler, file };
+		}
+
+		it('should check the files against the size limits, counting the link plugin files', async () => {
+			const { ae, $, fileChangeHandler, file } = setupLimit({ uploadSingleSizeLimit: 5, uploadSizeLimit: 15 });
+			$.plugins.link = { __fileManagement: { getSize: () => 8 } };
+			await fileChangeHandler({ target: ae.input });
+
+			expect(ae.fileManager.checkUploadSize).toHaveBeenCalledWith([file], {
+				singleSizeLimit: 5,
+				sizeLimit: 15,
+				currentSize: 8,
+			});
+		});
+
+		it('should count its own files when there is no link plugin', async () => {
+			const { ae, $, fileChangeHandler } = setupLimit({ uploadSizeLimit: 15 });
+			delete $.plugins.link;
+			ae.fileManager.getSize.mockReturnValue(3);
+			await fileChangeHandler({ target: ae.input });
+
+			expect(ae.fileManager.checkUploadSize).toHaveBeenCalledWith(
+				expect.any(Array),
+				expect.objectContaining({ sizeLimit: 15, currentSize: 3 }),
+			);
+		});
+
+		it('should not upload when the size check fails', async () => {
+			const { ae, $, fileChangeHandler } = setupLimit({ uploadSingleSizeLimit: 5 });
+			ae.fileManager.checkUploadSize.mockResolvedValueOnce(false);
+			const result = await fileChangeHandler({ target: ae.input });
+
+			expect(result).toBe(false);
+			expect($.eventManager.triggerEvent).not.toHaveBeenCalledWith('onFileUploadBefore', expect.anything());
+			expect(ae.fileManager.asyncUpload).not.toHaveBeenCalled();
+		});
+
+		it('should upload a file within the size limits', async () => {
+			const { ae, $, fileChangeHandler } = setupLimit({ uploadSingleSizeLimit: 10, uploadSizeLimit: 10 });
+			await fileChangeHandler({ target: ae.input });
+			expect($.eventManager.triggerEvent).toHaveBeenCalledWith('onFileUploadBefore', expect.anything());
+			expect(ae.fileManager.asyncUpload).toHaveBeenCalled();
+		});
+
 		it('should call handler with null when triggerEvent returns NO_EVENT', async () => {
 			const { ae, $, fileChangeHandler } = setup(NO_EVENT);
 			const mockInput = ae.input;
@@ -1462,6 +1589,43 @@ describe('ModalAnchorEditor', () => {
 			expect(ae.displayInput.value).toBe('test.pdf');
 			expect(ae.downloadCheck.checked).toBe(true);
 			expect(ae.download.style.display).toBe('block');
+		});
+
+		it('should record the uploaded file size on the created anchor (counted by uploadSizeLimit)', async () => {
+			const $ = createDeps();
+			$.eventManager.triggerEvent = jest.fn().mockResolvedValue(true);
+
+			const ae = new ModalAnchorEditor($, createModalForm(), {
+				relList: [],
+				defaultRel: {},
+				enableFileUpload: true,
+				uploadUrl: '/upload',
+			});
+			ae.fileManager.asyncUpload = jest.fn().mockResolvedValue({
+				responseText: JSON.stringify({
+					result: [{ url: 'http://files.com/test.pdf', name: 'test.pdf', size: 2048 }],
+				}),
+			});
+
+			const { calls } = getEventHandlers($);
+			const file = new File(['test'], 'test.pdf', { type: 'application/pdf' });
+			Object.defineProperty(ae.input, 'files', { value: [file], writable: true });
+			await calls[0][2]({ target: ae.input });
+			await new Promise((r) => setTimeout(r, 50));
+
+			ae.fileManager.setFileData = jest.fn(); // FileManager is mocked in this suite
+			const anchor = ae.create(false);
+			expect(ae.fileManager.setFileData).toHaveBeenCalledWith(anchor, {
+				url: 'http://files.com/test.pdf',
+				name: 'test.pdf',
+				size: 2048,
+			});
+
+			// a later plain link does not inherit the uploaded file data
+			ae.fileManager.setFileData.mockClear();
+			ae.urlInput.value = ae.linkValue = 'http://example.com';
+			ae.create(false);
+			expect(ae.fileManager.setFileData).not.toHaveBeenCalled();
 		});
 
 		it('should handle error response from upload', async () => {
@@ -1562,16 +1726,16 @@ describe('ModalAnchorEditor', () => {
 	// #setRel (tested via on/init/event handlers with relList)
 	// ---------------------------------------------------------
 	describe('#setRel', () => {
-		it('should return early when no relList (isRel=false)', () => {
+		it('should set currentRel but skip the rel UI when no relList (isRel=false)', () => {
 			const $ = createDeps();
 			const ae = new ModalAnchorEditor($, createModalForm(), {
 				relList: [],
 				defaultRel: { default: 'nofollow' },
 			});
-			// setRel is called during on/init but isRel is false, so it returns early
+			// no rel menu/preview, but the rel value is still tracked
 			ae.on(false);
-			// currentRel should be set before #setRel is called, but #setRel returns early
-			expect(ae.currentRel).toEqual([]);
+			expect(ae.currentRel).toEqual(['nofollow']);
+			expect(ae.relPreview).toBeUndefined();
 		});
 
 		it('should update checked state of rel buttons', () => {
@@ -1651,6 +1815,22 @@ describe('ModalAnchorEditor', () => {
 			const clickSpy = jest.spyOn(ae.input, 'click');
 			uploadClickHandler();
 			expect(clickSpy).toHaveBeenCalled();
+		});
+
+		it('should clear the last choice before opening the file dialog, so the same file fires change again', () => {
+			const $ = createDeps();
+			const ae = new ModalAnchorEditor($, createModalForm(), {
+				relList: [],
+				defaultRel: {},
+				enableFileUpload: true,
+			});
+			const uploadClickHandler = getEventHandlers($).calls[6][2];
+			const setValue = jest.spyOn(ae.input, 'value', 'set');
+			const clickSpy = jest.spyOn(ae.input, 'click').mockImplementation(() => {});
+			uploadClickHandler();
+
+			expect(setValue).toHaveBeenCalledWith('');
+			expect(setValue.mock.invocationCallOrder[0]).toBeLessThan(clickSpy.mock.invocationCallOrder[0]);
 		});
 	});
 

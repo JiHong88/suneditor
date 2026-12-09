@@ -722,6 +722,64 @@ describe('Video Plugin', () => {
         });
     });
     
+    describe('submitURL tag selection', () => {
+        let create, createIframeTag, createVideoTag;
+        const iframeTag = { nodeName: 'IFRAME' };
+        const videoTag = { nodeName: 'VIDEO' };
+
+        const setLink = (value) => {
+            const inputHandler = kernel.$.eventManager.addEvent.mock.calls.find(
+                (call) => call[0] === video.videoUrlFile && call[1] === 'input'
+            );
+            // drop values queued (and never consumed) by earlier tests on this module-level mock
+            dom.query.getEventTarget.mockReset();
+            dom.query.getEventTarget.mockImplementation((e) => e.target || e);
+            inputHandler[2]({ target: { value } });
+        };
+
+        beforeEach(() => {
+            create = jest.spyOn(video, 'create').mockImplementation(() => {});
+            createIframeTag = jest.spyOn(video, 'createIframeTag').mockReturnValue(iframeTag);
+            createVideoTag = jest.spyOn(video, 'createVideoTag').mockReturnValue(videoTag);
+            kernel.$.eventManager.triggerEvent.mockResolvedValueOnce(true);
+        });
+
+        it('should insert pasted <iframe> code of an unknown service as an iframe', async () => {
+            setLink('<iframe src="https://player.unknown.example/x"></iframe>');
+
+            expect(await video.submitURL()).toBe(true);
+            expect(createIframeTag).toHaveBeenCalled();
+            expect(createVideoTag).not.toHaveBeenCalled();
+            expect(create.mock.calls[0][0]).toBe(iframeTag);
+            expect(create.mock.calls[0][1]).toBe('https://player.unknown.example/x');
+        });
+
+        it('should insert a plain unknown URL as a video', async () => {
+            setLink('https://cdn.unknown.example/clip.mp4');
+
+            await video.submitURL();
+            expect(create.mock.calls[0][0]).toBe(videoTag);
+            expect(createIframeTag).not.toHaveBeenCalled();
+        });
+
+        it('should pass a new video tag for a plain unknown URL on update, like on insert', async () => {
+            const current = {
+                nodeName: 'IFRAME',
+                src: 'https://player.unknown.example/old',
+                style: { float: '' },
+                querySelector: jest.fn().mockReturnValue(null),
+            };
+            video.componentSelect(current);
+            video.modal.isUpdate = true;
+            setLink('https://player.unknown.example/new');
+
+            await video.submitURL();
+            expect(create.mock.calls[0][0]).toBe(videoTag);
+            expect(create.mock.calls[0][5]).toBe(true);
+            expect(createIframeTag).not.toHaveBeenCalled();
+        });
+    });
+
     describe('create() Method', () => {
         let mockOFrame;
 
@@ -857,6 +915,60 @@ describe('Video Plugin', () => {
 
             expect(dom.utils.createElement).toHaveBeenCalledWith('VIDEO');
             expect(existingIframe.replaceWith).toHaveBeenCalled();
+        });
+
+        it('should replace a video with a new iframe built by the caller for an unknown service', () => {
+            const existingElement = {
+                nodeName: 'VIDEO',
+                src: 'https://example.com/old.mp4',
+                style: { float: '' },
+                setAttribute: jest.fn(),
+                getAttribute: jest.fn(),
+                querySelector: jest.fn().mockReturnValue(null),
+                replaceWith: jest.fn()
+            };
+            video.componentSelect(existingElement);
+
+            video.create({ nodeName: 'IFRAME' }, 'https://player.unknown.example/x', '100%', '56.25%', 'center', true, null, true);
+
+            expect(dom.utils.createElement).toHaveBeenCalledWith('IFRAME');
+            expect(existingElement.replaceWith).toHaveBeenCalled();
+        });
+
+        it('should replace an iframe with a new video built by the caller for a file URL (upload update)', () => {
+            const existingIframe = {
+                nodeName: 'IFRAME',
+                src: 'https://www.youtube.com/embed/abc123',
+                style: { float: '' },
+                setAttribute: jest.fn(),
+                getAttribute: jest.fn(),
+                querySelector: jest.fn().mockReturnValue(null),
+                replaceWith: jest.fn()
+            };
+            video.componentSelect(existingIframe);
+
+            video.create({ nodeName: 'VIDEO' }, '/files/upload-123', '100%', '56.25%', 'center', true, { name: 'a.mp4', size: 10 }, true);
+
+            expect(dom.utils.createElement).toHaveBeenCalledWith('VIDEO');
+            expect(existingIframe.replaceWith).toHaveBeenCalled();
+        });
+
+        it('should keep the tag when the caller passes the current element for an unknown URL', () => {
+            const existingIframe = {
+                nodeName: 'IFRAME',
+                src: 'https://player.unknown.example/old',
+                style: { float: '' },
+                setAttribute: jest.fn(),
+                getAttribute: jest.fn(),
+                querySelector: jest.fn().mockReturnValue(null),
+                replaceWith: jest.fn()
+            };
+            video.componentSelect(existingIframe);
+
+            video.create(existingIframe, 'https://player.unknown.example/new', '100%', '56.25%', 'center', true, null, true);
+
+            expect(existingIframe.replaceWith).not.toHaveBeenCalled();
+            expect(existingIframe.src).toBe('https://player.unknown.example/new');
         });
 
         it('should call setTransform when isUpdate and not resizing or not changed or not vertical', () => {
@@ -1000,6 +1112,100 @@ describe('Video Plugin', () => {
         it('componentEdit should open modal for editing', () => {
             video.componentEdit();
             expect(video.modal.open).toHaveBeenCalled();
+        });
+
+        it.each([{ canResize: false }, { showHeightInput: false }, { percentageOnlySize: true }])(
+            'should keep resize handles hidden after modalInit (%o)',
+            (options) => {
+                const v = new Video(kernel, options);
+                v.modalInit();
+
+                const target = dom.utils.createElement('VIDEO');
+                target.src = 'test.mp4';
+                target.style = {};
+                v.componentSelect(target);
+
+                expect(v.figure.open).toHaveBeenCalledWith(target, expect.objectContaining({ nonResizing: true }));
+            },
+        );
+    });
+
+    describe('Shared recognition lists (extensions / urlPatterns / embedQuery)', () => {
+        it('should recognize an IFRAME whose src ends with a custom extension', () => {
+            const iframe = { nodeName: 'IFRAME', src: 'https://cdn.example.com/stream.sevideoext' };
+            expect(Video.component(iframe)).toBeNull();
+
+            new Video(kernel, { extensions: ['.sevideoext'] });
+            expect(Video.component(iframe)).toBe(iframe);
+        });
+
+        it('should match a custom extension case-insensitively', () => {
+            const iframe = { nodeName: 'IFRAME', src: 'https://cdn.example.com/stream.sevideoupper' };
+            expect(Video.component(iframe)).toBeNull();
+
+            new Video(kernel, { extensions: ['.SEVIDEOUPPER'] });
+            expect(Video.component(iframe)).toBe(iframe);
+        });
+
+        it('should recognize an IFRAME matching a custom embedQuery pattern', () => {
+            const iframe = { nodeName: 'IFRAME', src: 'https://sevideoquery.example/embed/1' };
+            expect(Video.component(iframe)).toBeNull();
+
+            new Video(kernel, {
+                embedQuery: {
+                    custom: { pattern: /sevideoquery\.example/i, action: (url) => url, tag: 'iframe' },
+                },
+            });
+            expect(Video.component(iframe)).toBe(iframe);
+        });
+
+        it('should recognize any IFRAME inside the video container', () => {
+            const iframe = {
+                nodeName: 'IFRAME',
+                src: 'https://player.unknown.example/x',
+                closest: (selector) => (selector === '.se-video-container' ? {} : null),
+            };
+            expect(Video.component(iframe)).toBe(iframe);
+        });
+
+        it('should recognize a global (/g) custom pattern on every check', () => {
+            const iframe = { nodeName: 'IFRAME', src: 'https://sevideoglobal.example/embed/1' };
+            new Video(kernel, { urlPatterns: [/sevideoglobal\.example/g] });
+
+            expect(Video.component(iframe)).toBe(iframe);
+            expect(Video.component(iframe)).toBe(iframe);
+            expect(Video.component(iframe)).toBe(iframe);
+        });
+
+        it('should keep a sticky (/y) custom pattern anchored to the start of the URL', () => {
+            new Video(kernel, { urlPatterns: [/https:\/\/sevideosticky\.example\//y] });
+
+            const own = { nodeName: 'IFRAME', src: 'https://sevideosticky.example/v/1' };
+            const other = { nodeName: 'IFRAME', src: 'https://other.example/?u=https://sevideosticky.example/v/1' };
+            expect(Video.component(own)).toBe(own);
+            expect(Video.component(own)).toBe(own);
+            expect(Video.component(other)).toBeNull();
+        });
+
+        it('should accept a single RegExp as urlPatterns', () => {
+            const iframe = { nodeName: 'IFRAME', src: 'https://sevideosingle.example/embed/1' };
+            expect(() => new Video(kernel, { urlPatterns: /sevideosingle\.example/ })).not.toThrow();
+            expect(Video.component(iframe)).toBe(iframe);
+        });
+
+        it('should not recognize a pattern twice when editors are re-created', () => {
+            const options = { urlPatterns: [/sevideodup\.example/], extensions: ['.sevideodup'] };
+            new Video(kernel, options);
+            const spy = jest.spyOn(RegExp.prototype, 'test');
+            Video.component({ nodeName: 'IFRAME', src: 'https://none.example/x' });
+            const callsOnce = spy.mock.calls.length;
+            spy.mockClear();
+
+            new Video(kernel, options);
+            new Video(kernel, options);
+            Video.component({ nodeName: 'IFRAME', src: 'https://none.example/x' });
+            expect(spy.mock.calls.length).toBe(callsOnce);
+            spy.mockRestore();
         });
     });
 
@@ -1686,4 +1892,100 @@ describe('Video Plugin', () => {
             expect(video.sizeService.applySize).toHaveBeenCalled();
         });
     });
+
+	// Moved from videoGallery.spec (#SetItem): browser-item insertion is now owned by the video plugin.
+	describe('insertFromBrowser', () => {
+		const createItem = ({ src = '/path/to/video.mp4', name = 'test-video.mp4', frame = 'video', thumbnail = '/thumb.jpg' } = {}) => {
+			const item = document.createElement('div');
+			item.setAttribute('data-command', src);
+			item.setAttribute('data-name', name);
+			item.setAttribute('data-frame', frame);
+			item.setAttribute('data-thumbnail', thumbnail);
+			return item;
+		};
+
+		let plugin, modalInit, create, createVideoTag, createIframeTag;
+		const videoTag = { nodeName: 'VIDEO' };
+		const iframeTag = { nodeName: 'IFRAME' };
+
+		beforeEach(() => {
+			plugin = new Video(kernel, { defaultWidth: '560px', defaultHeight: '315px' });
+			modalInit = jest.spyOn(plugin, 'modalInit').mockImplementation(() => {});
+			create = jest.spyOn(plugin, 'create').mockImplementation(() => {});
+			createVideoTag = jest.spyOn(plugin, 'createVideoTag').mockReturnValue(videoTag);
+			createIframeTag = jest.spyOn(plugin, 'createIframeTag').mockReturnValue(iframeTag);
+		});
+
+		it('should insert a video tag with the raw URL when it is not a known service URL', () => {
+			plugin.insertFromBrowser(createItem());
+
+			expect(createVideoTag).toHaveBeenCalledWith({ poster: '/thumb.jpg' });
+			expect(createIframeTag).not.toHaveBeenCalled();
+			expect(modalInit).toHaveBeenCalledTimes(1);
+			expect(create).toHaveBeenCalledWith(videoTag, '/path/to/video.mp4', '560px', '315px', 'none', false, { name: 'test-video.mp4', size: 0 }, true);
+			expect(modalInit.mock.invocationCallOrder[0]).toBeLessThan(create.mock.invocationCallOrder[0]);
+		});
+
+		it('should insert the processed URL when findProcessUrl matches', () => {
+			const findProcessUrl = jest.spyOn(plugin, 'findProcessUrl');
+
+			plugin.insertFromBrowser(createItem({ src: 'https://youtube.com/watch?v=abc', frame: 'iframe' }));
+
+			expect(findProcessUrl).toHaveBeenCalledWith('https://youtube.com/watch?v=abc');
+			const url = create.mock.calls[0][1];
+			expect(url).toContain('embed/abc');
+			expect(url).not.toBe('https://youtube.com/watch?v=abc');
+		});
+
+		it('should insert an iframe tag with the poster for iframe items', () => {
+			plugin.insertFromBrowser(createItem({ frame: 'iframe' }));
+
+			expect(createIframeTag).toHaveBeenCalledWith({ poster: '/thumb.jpg' });
+			expect(createVideoTag).not.toHaveBeenCalled();
+			expect(create).toHaveBeenCalledWith(iframeTag, '/path/to/video.mp4', '560px', '315px', 'none', false, { name: 'test-video.mp4', size: 0 }, true);
+		});
+
+		it('should insert an iframe for a service link without a frame (Browser renders it as data-frame="")', () => {
+			plugin.insertFromBrowser(createItem({ src: 'https://www.dailymotion.com/video/x8abc', frame: '' }));
+
+			expect(createIframeTag).toHaveBeenCalledWith({ poster: '/thumb.jpg' });
+			expect(createVideoTag).not.toHaveBeenCalled();
+			expect(create.mock.calls[0][0]).toBe(iframeTag);
+			expect(create.mock.calls[0][1]).toBe('https://www.dailymotion.com/embed/video/x8abc');
+		});
+
+		it('should insert a video tag for a file link without a frame', () => {
+			plugin.insertFromBrowser(createItem({ frame: '' }));
+
+			expect(createVideoTag).toHaveBeenCalledWith({ poster: '/thumb.jpg' });
+			expect(createIframeTag).not.toHaveBeenCalled();
+			expect(create.mock.calls[0][0]).toBe(videoTag);
+		});
+
+		it('should keep the item frame over the service tag', () => {
+			plugin.insertFromBrowser(createItem({ src: 'https://www.youtube.com/watch?v=abc', frame: 'video' }));
+
+			expect(createVideoTag).toHaveBeenCalledTimes(1);
+			expect(createIframeTag).not.toHaveBeenCalled();
+			expect(create.mock.calls[0][1]).toBe('https://www.youtube.com/embed/abc');
+		});
+
+		it('should insert an iframe for an upper-case IFRAME frame', () => {
+			plugin.insertFromBrowser(createItem({ frame: 'IFRAME' }));
+
+			expect(createIframeTag).toHaveBeenCalledWith({ poster: '/thumb.jpg' });
+			expect(createVideoTag).not.toHaveBeenCalled();
+		});
+
+		it('should pass an empty default size when no default size is configured', () => {
+			const bare = new Video(kernel, {});
+			jest.spyOn(bare, 'modalInit').mockImplementation(() => {});
+			const bareCreate = jest.spyOn(bare, 'create').mockImplementation(() => {});
+			jest.spyOn(bare, 'createVideoTag').mockReturnValue(videoTag);
+
+			bare.insertFromBrowser(createItem());
+
+			expect(bareCreate).toHaveBeenCalledWith(videoTag, '/path/to/video.mp4', '', '', 'none', false, { name: 'test-video.mp4', size: 0 }, true);
+		});
+	});
 });

@@ -43,7 +43,6 @@ describe('Plugins - Browser - FileGallery', () => {
             expect(fileGallery.title).toBe('File Gallery');
             expect(fileGallery.icon).toBe('file_gallery');
             expect(fileGallery.browser).toBeDefined();
-            expect(fileGallery.onSelectfunction).toBeNull();
         });
 
         it('should initialize with plugin options', () => {
@@ -100,58 +99,51 @@ describe('Plugins - Browser - FileGallery', () => {
             it('should open browser without onSelectfunction', () => {
                 fileGallery.open();
 
-                expect(fileGallery.onSelectfunction).toBeUndefined();
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: undefined });
             });
 
             it('should open browser with custom onSelectfunction', () => {
                 const customHandler = jest.fn();
                 fileGallery.open(customHandler);
 
-                expect(fileGallery.onSelectfunction).toBe(customHandler);
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
             });
         });
 
         describe('close', () => {
-            it('should close browser and reset onSelectfunction', () => {
-                const customHandler = jest.fn();
-                fileGallery.open(customHandler);
-
-                expect(fileGallery.onSelectfunction).toBe(customHandler);
-
+            it('should delegate closing to Browser', () => {
                 fileGallery.close();
-
-                expect(fileGallery.onSelectfunction).toBeNull();
-                expect(mockBrowser.close).toHaveBeenCalled();
+                expect(mockBrowser.close).toHaveBeenCalledTimes(1);
             });
         });
     });
 
     describe('Item selection handling', () => {
+        let insertFromBrowser;
+        const getSelectorHandler = () => require('../../../../src/modules/contract').Browser.mock.calls[0][2].selectorHandler;
+
+        beforeEach(() => {
+            insertFromBrowser = kernel.$.plugins.fileUpload.insertFromBrowser = jest.fn();
+        });
+
         describe('with custom onSelectfunction', () => {
-            it('should call custom handler when item is selected', () => {
+            it('should hand the callback to Browser; selectorHandler only inserts', () => {
                 const customHandler = jest.fn();
-                const mockTarget = {
-                    getAttribute: jest.fn()
-                };
+                const mockTarget = { getAttribute: jest.fn() };
 
                 fileGallery.open(customHandler);
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
 
-                // Get the selectorHandler from Browser constructor
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
+                // Browser calls the callback instead of selectorHandler; selectorHandler itself is the default insertion
+                getSelectorHandler()(mockTarget);
 
-                selectorHandler(mockTarget);
-
-                expect(customHandler).toHaveBeenCalledWith(mockTarget);
-                expect(kernel.plugins.fileUpload.create).not.toHaveBeenCalled();
+                expect(customHandler).not.toHaveBeenCalled();
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
             });
         });
 
         describe('without custom onSelectfunction', () => {
-            it('should use default file upload creation', () => {
+            it('should delegate insertion of the clicked item to fileUpload.insertFromBrowser', () => {
                 const mockTarget = {
                     getAttribute: jest.fn((attr) => {
                         if (attr === 'data-name') return 'test-file.pdf';
@@ -161,39 +153,25 @@ describe('Plugins - Browser - FileGallery', () => {
                 };
 
                 fileGallery.open();
+                getSelectorHandler()(mockTarget);
 
-                // Get the selectorHandler from Browser constructor
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.fileUpload.create).toHaveBeenCalledWith(
-                    '/path/to/file.pdf',
-                    { name: 'test-file.pdf', size: 0 },
-                    true
-                );
+                expect(insertFromBrowser).toHaveBeenCalledTimes(1);
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
+                // The gallery no longer creates the file component itself
+                expect(kernel.$.plugins.fileUpload.create).not.toHaveBeenCalled();
             });
 
-            it('should handle null data attributes', () => {
+            it('should pass an item with null data attributes through unchanged', () => {
                 const mockTarget = {
                     getAttribute: jest.fn().mockReturnValue(null)
                 };
 
                 fileGallery.open();
 
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.fileUpload.create).toHaveBeenCalledWith(
-                    null,
-                    { name: null, size: 0 },
-                    true
-                );
+                expect(() => {
+                    getSelectorHandler()(mockTarget);
+                }).not.toThrow();
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
             });
         });
     });

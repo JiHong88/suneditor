@@ -45,7 +45,8 @@ const { NO_EVENT } = env;
  * @property {boolean} [useFormatType=true] - Whether to enable format type selection (`block` or `inline`).
  * @property {'block'|'inline'} [defaultFormatType="block"] - The default image format type (`"block"` or `"inline"`).
  * @property {boolean} [keepFormatType=false] - Whether to retain the chosen format type after image insertion.
- * @property {boolean} [linkEnableFileUpload] - Whether to enable file uploads for linked images.
+ * @property {boolean} [linkEnableFileUpload] - Whether to enable file uploads in the image link tab.
+ * - Requires the `link` plugin's `uploadUrl`. Defaults to the `link` plugin's file upload setting.
  * @property {SunEditor.Module.Figure.Controls} [controls] - Figure controls.
  * @property {SunEditor.ComponentInsertType} [insertBehavior] - Component insertion behavior for selection and cursor placement.
  * - [default: `options.get('componentInsertBehavior')`]
@@ -91,6 +92,7 @@ class Image_ extends PluginModal {
 
 	#resizing;
 	#nonResizing;
+	#alignVisible = true;
 
 	#linkElement = null;
 	#linkValue = '';
@@ -162,14 +164,19 @@ class Image_ extends PluginModal {
 
 		// show align
 		this.alignForm = modalEl.alignForm;
-		if (!figureControls.some((subArray) => subArray.includes('align'))) this.alignForm.style.display = 'none';
+		this.#alignVisible = figureControls.some((subArray) => subArray.includes('align'));
+		if (!this.#alignVisible) this.alignForm.style.display = 'none';
 
 		// modules
-		const Link = this.$.plugins.link ? this.$.plugins.link.pluginOptions : {};
+		const Link = this.$.plugins.link?.pluginOptions || {};
 		this.anchor = new ModalAnchorEditor(this.$, modalEl.html, {
 			...Link,
 			textToDisplay: false,
 			title: true,
+			enableFileUpload:
+				pluginOptions.linkEnableFileUpload === undefined
+					? !!Link.enableFileUpload
+					: !!pluginOptions.linkEnableFileUpload && !!Link.uploadUrl,
 		});
 
 		this.modal = new Modal(this, this.$, modalEl.html);
@@ -474,6 +481,26 @@ class Image_ extends PluginModal {
 	}
 
 	/**
+	 * @hook Modules.Browser
+	 * @type {SunEditor.Hook.Browser.Insert}
+	 */
+	insertFromBrowser(item) {
+		const { defaultWidth, defaultHeight } = this.pluginOptions;
+		const width = defaultWidth === 'auto' ? '' : defaultWidth;
+		const height = defaultHeight === 'auto' ? '' : defaultHeight;
+		const src = item.getAttribute('data-command');
+		const file = { name: item.getAttribute('data-name'), size: 0 };
+		const alt = /** @type {HTMLImageElement} */ (item).alt;
+		this.modalInit();
+
+		if (this.as === 'inline') {
+			this.createInline(src, null, width, height, file, alt, true);
+		} else {
+			this.create(src, null, width, height, 'none', file, alt, true);
+		}
+	}
+
+	/**
 	 * @description Create an `image` component using the provided url.
 	 * @param {string} url File url
 	 * @returns {Promise<boolean>} If return `false`, the file upload will be canceled
@@ -647,13 +674,11 @@ class Image_ extends PluginModal {
 
 		const { dw, dh } = this.figure.getSize(target);
 
-		if (!this.#resizing) return { w: dw, h: dh };
-
-		this.sizeService.ready(figureInfo, dw, dh);
-
 		if (this.pluginOptions.useFormatType) {
 			this.#activeAsInline(this.$.component.isInline(figureInfo.container));
 		}
+
+		if (this.#resizing) this.sizeService.ready(figureInfo, dw, dh);
 
 		return { w: dw, h: dh };
 	}
@@ -693,7 +718,7 @@ class Image_ extends PluginModal {
 			dom.utils.removeClass(this.asInline, 'on');
 			this.as = FORMAT_TYPE.BLOCK;
 			// buttns
-			if (this.alignForm) this.alignForm.style.display = '';
+			if (this.alignForm) this.alignForm.style.display = this.#alignVisible ? '' : 'none';
 			// caption
 			if (this.captionEl) this.captionEl.style.display = '';
 		}
@@ -703,7 +728,7 @@ class Image_ extends PluginModal {
 	 * @description Updates the selected image size, alt text, and caption.
 	 */
 	#fixTagStructure() {
-		const { w, h } = this.sizeService.getInputSize();
+		const { w, h } = this.#resizing ? this.sizeService.getInputSize() : this.figure.getSize(this.#element);
 		const width = w || 'auto';
 		const height = h || 'auto';
 
@@ -719,13 +744,17 @@ class Image_ extends PluginModal {
 		const container = this.#container === this.#cover ? null : this.#container;
 
 		// check size
-		let changeSize;
-		const x = numbers.is(width) ? width + this.state.sizeUnit : width;
-		const y = numbers.is(height) ? height + this.state.sizeUnit : height;
-		if (/%$/.test(imageEl.style.width)) {
-			changeSize = x !== container.style.width || y !== container.style.height;
-		} else {
-			changeSize = x !== imageEl.style.width || y !== imageEl.style.height;
+		let changeSize = false;
+		if (this.#resizing) {
+			const x = numbers.is(width) ? width + this.state.sizeUnit : width;
+			const y = numbers.is(height) ? height + this.state.sizeUnit : height;
+			if (/%$/.test(imageEl.style.width)) {
+				changeSize = x !== container.style.width || y !== container.style.height;
+			} else if (this.state.onlyPercentage && width === 'auto') {
+				changeSize = false;
+			} else {
+				changeSize = x !== imageEl.style.width || y !== imageEl.style.height;
+			}
 		}
 
 		// alt
@@ -852,12 +881,8 @@ class Image_ extends PluginModal {
 			}
 		}
 
-		// link
 		let isNewAnchor = null;
-		const anchor = this.anchor.create(
-			true,
-			dom.check.isAnchor(this.#element.parentElement) ? this.#element.parentElement.href : null,
-		);
+		const anchor = dom.check.isAnchor(this.#element.parentElement) ? this.#element.parentElement : null;
 		if (anchor) {
 			if (this.#linkElement !== anchor || (isNewContainer && !container.contains(anchor))) {
 				this.#linkElement = anchor.cloneNode(false);

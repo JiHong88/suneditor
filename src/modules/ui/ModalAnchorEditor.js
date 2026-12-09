@@ -51,6 +51,9 @@ class ModalAnchorEditor {
 	#selectMenu_rel;
 	#selectMenu_bookmark;
 
+	/** @type {?{url: string, name: string, size: number}} Last uploaded file, recorded on the anchor that links to it */
+	#uploadedFile = null;
+
 	/**
 	 * @constructor
 	 * @param {SunEditor.Deps} $ Kernel dependencies
@@ -61,11 +64,12 @@ class ModalAnchorEditor {
 	 * this.anchor = new ModalAnchorEditor(this.$, modalEl, this.pluginOptions);
 	 *
 	 * // In an image plugin (non-text anchor with custom options):
-	 * const linkOptions = this.$.plugins.link ? this.$.plugins.link.pluginOptions : {};
+	 * const linkOptions = this.$.plugins.link?.pluginOptions || {};
 	 * this.anchor = new ModalAnchorEditor(this.$, modalEl.html, {
 	 *   ...linkOptions,
 	 *   textToDisplay: false,
 	 *   title: true,
+	 *   enableFileUpload: !!linkOptions.enableFileUpload,
 	 * });
 	 */
 	constructor($, modalForm, params) {
@@ -82,6 +86,7 @@ class ModalAnchorEditor {
 			this.uploadHeaders = params.uploadHeaders || null;
 			this.uploadSizeLimit = numbers.get(params.uploadSizeLimit, 0) || null;
 			this.uploadSingleSizeLimit = numbers.get(params.uploadSingleSizeLimit, 0) || null;
+			/** @type {HTMLInputElement} */
 			this.input = dom.utils.createElement('input', { type: 'file', accept: params.acceptedFormats || '*' });
 			this.#$.eventManager.addEvent(this.input, 'change', this.#OnChangeFile.bind(this));
 			// file manager
@@ -164,7 +169,10 @@ class ModalAnchorEditor {
 		this.#$.eventManager.addEvent(this.urlInput, 'input', this.#OnChange_urlInput.bind(this));
 		this.#$.eventManager.addEvent(this.urlInput, 'focus', this.#OnFocus_urlInput.bind(this));
 		this.#$.eventManager.addEvent(this.bookmarkButton, 'click', this.#OnClick_bookmarkButton.bind(this));
-		this.#$.eventManager.addEvent(forms.querySelector('._se_upload_button'), 'click', () => this.input.click());
+		this.#$.eventManager.addEvent(forms.querySelector('._se_upload_button'), 'click', () => {
+			this.input.value = '';
+			this.input.click();
+		});
 	}
 
 	/**
@@ -205,7 +213,14 @@ class ModalAnchorEditor {
 			this.downloadCheck.checked = !!this.currentTarget.download;
 		}
 
-		this.#setRel(isUpdate && this.currentTarget ? this.currentTarget.rel : this.defaultRel.default || '');
+		let rel = isUpdate && this.currentTarget ? this.currentTarget.rel : this.defaultRel.default || '';
+		this.currentRel = rel ? rel.split(' ') : [];
+
+		if (!isUpdate && this.newWindowCheck.checked && typeof this.defaultRel.check_new_window === 'string') {
+			rel = this.#relMerge(this.defaultRel.check_new_window);
+		}
+
+		this.#setRel(rel);
 		this.#setLinkPreview(this.linkValue);
 	}
 
@@ -239,6 +254,7 @@ class ModalAnchorEditor {
 		const oA = /** @type {HTMLAnchorElement} */ (this.currentTarget || dom.utils.createElement('A'));
 		this.#updateAnchor(oA, url, displayText, this.titleInput.value, notText);
 		this.linkValue = this.preview.textContent = this.urlInput.value = this.displayInput.value = '';
+		this.#uploadedFile = null;
 
 		return oA;
 	}
@@ -248,6 +264,7 @@ class ModalAnchorEditor {
 	 */
 	init() {
 		this.currentTarget = null;
+		this.#uploadedFile = null;
 		this.linkValue = this.preview.textContent = this.urlInput.value = '';
 		this.displayInput.value = '';
 		this.newWindowCheck.checked = false;
@@ -269,6 +286,15 @@ class ModalAnchorEditor {
 			anchor.setAttribute('download', displayText || url);
 		} else {
 			anchor.removeAttribute('download');
+		}
+
+		if (url !== anchor.getAttribute('href') && url !== anchor.href) {
+			anchor.removeAttribute('data-se-index');
+			anchor.removeAttribute('data-se-file-name');
+			anchor.removeAttribute('data-se-file-size');
+			if (this.#uploadedFile?.url === url && anchor.hasAttribute('download')) {
+				this.fileManager?.setFileData(anchor, this.#uploadedFile);
+			}
 		}
 
 		// new window
@@ -325,9 +351,9 @@ class ModalAnchorEditor {
 	 * @param {string} relAttr - The `rel` attribute string to set.
 	 */
 	#setRel(relAttr) {
+		const rels = (this.currentRel = !relAttr ? [] : relAttr.split(' '));
 		if (!this.#isRel) return;
 
-		const rels = (this.currentRel = !relAttr ? [] : relAttr.split(' '));
 		const checkedRel = this.#selectMenu_rel.form.querySelectorAll('button');
 		for (let i = 0, len = checkedRel.length, cmd; i < len; i++) {
 			cmd = checkedRel[i].getAttribute('data-command');
@@ -466,6 +492,7 @@ class ModalAnchorEditor {
 	 */
 	#register(response) {
 		const file = response.result[0];
+		this.#uploadedFile = { url: file.url, name: file.name, size: numbers.get(file.size, 0) };
 		this.linkValue = this.preview.textContent = this.urlInput.value = file.url;
 		this.displayInput.value = file.name;
 		this.downloadCheck.checked = true;
@@ -505,8 +532,16 @@ class ModalAnchorEditor {
 	async #OnChangeFile(e) {
 		/** @type {HTMLInputElement} */
 		const eventTarget = dom.query.getEventTarget(e);
-		const files = eventTarget.files;
+		const files = Array.from(eventTarget.files);
 		if (!files[0]) return;
+
+		const withinLimit = await this.fileManager.checkUploadSize(files, {
+			singleSizeLimit: this.uploadSingleSizeLimit,
+			sizeLimit: this.uploadSizeLimit,
+			currentSize: (this.#$.plugins.link?.__fileManagement || this.fileManager).getSize(),
+		});
+
+		if (!withinLimit) return false;
 
 		const fileInfo = {
 			url: this.uploadUrl,

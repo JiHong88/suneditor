@@ -90,3 +90,40 @@ describe('Image retainFormat - multiple images in one inline wrapper', () => {
 		expect(probe.querySelector('img').getAttribute('src')).toBe('only.svg');
 	});
 });
+
+describe('Image retainFormat - link around a raw image', () => {
+	let editor;
+
+	afterEach(() => {
+		if (editor) destroyTestEditor(editor);
+		editor = null;
+	});
+
+	it('keeps the link attributes (download, target, rel, title) when wrapping the image in a component', async () => {
+		editor = createTestEditor({ plugins: { image: Image }, buttonList: [['image']] });
+		await waitForEditorReady(editor);
+
+		editor.$.html.set(
+			'<p><a href="/files/a.pdf" download="a.pdf" target="_blank" rel="noopener" title="file"><img src="https://example.com/a.png"></a></p>',
+		);
+
+		const a = editor.$.frameContext.get('wysiwyg').querySelector('figure a');
+		expect(a.getAttribute('href')).toBe('/files/a.pdf');
+		expect(a.getAttribute('download')).toBe('a.pdf');
+		expect(a.getAttribute('target')).toBe('_blank');
+		expect(a.getAttribute('rel')).toBe('noopener');
+		expect(a.getAttribute('title')).toBe('file');
+		expect(a.getAttribute('data-se-non-link')).toBe('true');
+		expect(a.querySelector('img')).not.toBeNull();
+	});
+
+	it('does not add a link to a raw image without one', async () => {
+		editor = createTestEditor({ plugins: { image: Image }, buttonList: [['image']] });
+		await waitForEditorReady(editor);
+
+		editor.$.html.set('<p><img src="https://example.com/a.png"></p>');
+
+		expect(editor.$.frameContext.get('wysiwyg').querySelector('figure img')).not.toBeNull();
+		expect(editor.$.frameContext.get('wysiwyg').querySelector('a')).toBeNull();
+	});
+});

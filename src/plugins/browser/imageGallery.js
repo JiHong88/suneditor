@@ -51,9 +51,6 @@ class ImageGallery extends PluginBrowser {
 		this.title = this.$.lang.imageGallery;
 		this.icon = 'image_gallery';
 
-		// members
-		this.onSelectfunction = null;
-
 		// modules
 		this.browser = new Browser(this, this.$, {
 			title: this.$.lang.imageGallery,
@@ -67,16 +64,6 @@ class ImageGallery extends PluginBrowser {
 			columnSize: 4,
 			className: 'se-image-gallery',
 		});
-
-		// members
-		this.width =
-			this.$.plugins.image.pluginOptions.defaultWidth === 'auto'
-				? ''
-				: this.$.plugins.image.pluginOptions.defaultWidth;
-		this.height =
-			this.$.plugins.image.pluginOptions.defaultHeight === 'auto'
-				? ''
-				: this.$.plugins.image.pluginOptions.defaultHeight;
 	}
 
 	/**
@@ -84,8 +71,7 @@ class ImageGallery extends PluginBrowser {
 	 * @type {PluginBrowser['open']}
 	 */
 	open(onSelectfunction) {
-		this.onSelectfunction = onSelectfunction;
-		this.browser.open();
+		this.browser.open({ onSelectfunction });
 	}
 
 	/**
@@ -93,7 +79,6 @@ class ImageGallery extends PluginBrowser {
 	 * @type {PluginBrowser['close']}
 	 */
 	close() {
-		this.onSelectfunction = null;
 		this.browser.close();
 	}
 
@@ -102,20 +87,7 @@ class ImageGallery extends PluginBrowser {
 	 * @param {HTMLImageElement} target - Target element
 	 */
 	#SetItem(target) {
-		if (this.onSelectfunction) {
-			this.onSelectfunction(target);
-		} else {
-			const image = this.$.plugins.image;
-			const src = target.getAttribute('data-command');
-			const file = { name: target.getAttribute('data-name'), size: 0 };
-			image.modalInit();
-
-			if (image.as === 'inline') {
-				image.createInline(src, null, this.width, this.height, file, target.alt, true);
-			} else {
-				image.create(src, null, this.width, this.height, 'none', file, target.alt, true);
-			}
-		}
+		this.$.plugins.image.insertFromBrowser(target);
 	}
 }
 

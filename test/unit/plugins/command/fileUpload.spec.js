@@ -23,7 +23,8 @@ const mockFigure = {
 const mockFileManager = {
     asyncUpload: jest.fn(),
     getSize: jest.fn(),
-    setFileData: jest.fn()
+    setFileData: jest.fn(),
+    checkUploadSize: jest.fn().mockResolvedValue(true)
 };
 
 const mockController = {
@@ -239,6 +240,18 @@ describe('Plugins - Command - FileUpload', () => {
 
             expect(kernel.$.store.set).toHaveBeenCalledWith('_preventBlur', true);
             expect(fileUpload.input.click).toHaveBeenCalled();
+        });
+
+        it('should clear the last choice before opening the file dialog', () => {
+            let valueOnClick;
+            fileUpload.input.value = 'C:\\fakepath\\a.pdf';
+            fileUpload.input.click.mockImplementationOnce(() => {
+                valueOnClick = fileUpload.input.value;
+            });
+
+            fileUpload.action();
+
+            expect(valueOnClick).toBe('');
         });
     });
 
@@ -690,101 +703,26 @@ describe('Plugins - Command - FileUpload', () => {
             expect(result).toBeUndefined();
         });
 
-        it('should reject file when single size limit is exceeded', async () => {
-            const bigFile = { name: 'huge.pdf', size: 2000, type: 'application/pdf' };
+        it('should check the files against its size limits', async () => {
+            const mockFiles = [{ name: 'test.pdf', size: 800 }];
             kernel.$.eventManager.triggerEvent.mockResolvedValue(undefined);
 
-            const result = await fileUpload.submitFile([bigFile]);
+            await fileUpload.submitFile(mockFiles);
+
+            expect(mockFileManager.checkUploadSize).toHaveBeenCalledWith(mockFiles, {
+                singleSizeLimit: 1000,
+                sizeLimit: 5000
+            });
+        });
+
+        it('should stop before onFileUploadBefore when the size check fails', async () => {
+            mockFileManager.checkUploadSize.mockResolvedValueOnce(false);
+
+            const result = await fileUpload.submitFile([{ name: 'huge.pdf', size: 2000 }]);
 
             expect(result).toBe(false);
-            expect(kernel.$.eventManager.triggerEvent).toHaveBeenCalledWith('onFileUploadError', expect.objectContaining({
-                limitSize: 1000,
-                uploadSize: 2000,
-                file: bigFile
-            }));
-            expect(kernel.$.ui.alertOpen).toHaveBeenCalled();
-        });
-
-        it('should use custom error message when single size limit handler returns a string', async () => {
-            const bigFile = { name: 'huge.pdf', size: 2000, type: 'application/pdf' };
-            kernel.$.eventManager.triggerEvent.mockResolvedValue('Custom single size error');
-
-            const result = await fileUpload.submitFile([bigFile]);
-
-            expect(result).toBe(false);
-            expect(kernel.$.ui.alertOpen).toHaveBeenCalledWith('Custom single size error', 'error');
-        });
-
-        it('should use default error message when single size limit handler returns NO_EVENT', async () => {
-            const bigFile = { name: 'huge.pdf', size: 2000, type: 'application/pdf' };
-            kernel.$.eventManager.triggerEvent.mockResolvedValue(NO_EVENT);
-
-            await fileUpload.submitFile([bigFile]);
-
-            // When NO_EVENT, the default error message is used
-            const alertCall = kernel.$.ui.alertOpen.mock.calls[0];
-            expect(alertCall[0]).toContain('SUNEDITOR.fileUpload.fail');
-        });
-
-        it('should reject when total size limit is exceeded', async () => {
-            // Single file is fine (800 < 1000), but total would be 800 + 2000 = 2800 < 5000... need higher
-            // Current size: 2000, upload: 3100, total: 5100 > 5000
-            const file = { name: 'test.pdf', size: 3100, type: 'application/pdf' };
-            // But single limit would reject 3100 > 1000 first. Need to not have single limit.
-            const pluginOptions2 = {
-                uploadUrl: '/api/upload',
-                uploadSingleSizeLimit: 0, // no single limit
-                uploadSizeLimit: 5000
-            };
-            fileUpload = new FileUpload(kernel, pluginOptions2);
-            mockFileManager.getSize.mockReturnValue(2000);
-
-            kernel.$.eventManager.triggerEvent.mockResolvedValue(undefined);
-
-            const result = await fileUpload.submitFile([file]);
-
-            expect(result).toBe(false);
-            expect(kernel.$.eventManager.triggerEvent).toHaveBeenCalledWith('onFileUploadError', expect.objectContaining({
-                limitSize: 5000,
-                currentSize: 2000,
-                uploadSize: 3100
-            }));
-            expect(kernel.$.ui.alertOpen).toHaveBeenCalled();
-        });
-
-        it('should use custom error message when total size limit handler returns a string', async () => {
-            const pluginOptions2 = {
-                uploadUrl: '/api/upload',
-                uploadSingleSizeLimit: 0,
-                uploadSizeLimit: 5000
-            };
-            fileUpload = new FileUpload(kernel, pluginOptions2);
-            mockFileManager.getSize.mockReturnValue(2000);
-
-            const file = { name: 'test.pdf', size: 3100, type: 'application/pdf' };
-            kernel.$.eventManager.triggerEvent.mockResolvedValue('Custom total error');
-
-            await fileUpload.submitFile([file]);
-
-            expect(kernel.$.ui.alertOpen).toHaveBeenCalledWith('Custom total error', 'error');
-        });
-
-        it('should use default error message when total size limit handler returns NO_EVENT', async () => {
-            const pluginOptions2 = {
-                uploadUrl: '/api/upload',
-                uploadSingleSizeLimit: 0,
-                uploadSizeLimit: 5000
-            };
-            fileUpload = new FileUpload(kernel, pluginOptions2);
-            mockFileManager.getSize.mockReturnValue(2000);
-
-            const file = { name: 'test.pdf', size: 3100, type: 'application/pdf' };
-            kernel.$.eventManager.triggerEvent.mockResolvedValue(NO_EVENT);
-
-            await fileUpload.submitFile([file]);
-
-            const alertCall = kernel.$.ui.alertOpen.mock.calls[0];
-            expect(alertCall[0]).toContain('SUNEDITOR.fileUpload.fail');
+            expect(kernel.$.eventManager.triggerEvent).not.toHaveBeenCalledWith('onFileUploadBefore', expect.anything());
+            expect(mockFileManager.asyncUpload).not.toHaveBeenCalled();
         });
 
         it('should return false when onFileUploadBefore triggerEvent returns false', async () => {
@@ -1322,6 +1260,57 @@ describe('Plugins - Command - FileUpload', () => {
             await changeHandler(mockEvent);
 
             expect(fileUpload.submitFile).toHaveBeenCalledWith(mockEvent.target.files);
+        });
+    });
+
+    // Moved from fileGallery.spec (#SetItem): browser-item insertion is now owned by the fileUpload plugin.
+    describe('insertFromBrowser', () => {
+        const createItem = (attrs) => {
+            const item = document.createElement('div');
+            Object.entries(attrs).forEach(([k, v]) => item.setAttribute(k, v));
+            return item;
+        };
+
+        beforeEach(() => {
+            // No 'edit' control: skips the edit-input lookup on the mocked controller element
+            fileUpload = new FileUpload(kernel, { uploadUrl: '/api/upload', controls: [['align', 'copy', 'remove']] });
+        });
+
+        it('should create the file with the item URL and name as the last item', () => {
+            const createSpy = jest.spyOn(fileUpload, 'create').mockImplementation(() => {});
+
+            fileUpload.insertFromBrowser(createItem({ 'data-command': '/path/to/file.pdf', 'data-name': 'test-file.pdf' }));
+
+            expect(createSpy).toHaveBeenCalledWith('/path/to/file.pdf', { name: 'test-file.pdf', size: 0 }, true);
+        });
+
+        it('should pass null url/name when the item has no data attributes', () => {
+            const createSpy = jest.spyOn(fileUpload, 'create').mockImplementation(() => {});
+
+            fileUpload.insertFromBrowser(createItem({}));
+
+            expect(createSpy).toHaveBeenCalledWith(null, { name: null, size: 0 }, true);
+        });
+
+        it('should insert a download link named after the item', () => {
+            fileUpload.as = 'link';
+            const { dom } = require('../../../../src/helper');
+            const mockAnchor = { className: '' };
+            dom.utils.createElement.mockReturnValueOnce(mockAnchor);
+
+            fileUpload.insertFromBrowser(createItem({ 'data-command': '/path/to/file.pdf', 'data-name': 'test-file.pdf' }));
+
+            expect(dom.utils.createElement).toHaveBeenCalledWith('A', expect.objectContaining({
+                href: '/path/to/file.pdf',
+                title: 'test-file.pdf',
+                download: 'test-file.pdf'
+            }), null);
+            expect(mockAnchor.textContent).toBe('test-file.pdf');
+            expect(mockFileManager.setFileData).toHaveBeenCalledWith(mockAnchor, { name: 'test-file.pdf', size: 0 });
+            expect(kernel.component.insert).toHaveBeenCalledWith(mockAnchor, {
+                scrollTo: true,
+                insertBehavior: fileUpload.insertBehavior
+            });
         });
     });
 });

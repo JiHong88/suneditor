@@ -43,7 +43,6 @@ describe('Plugins - Browser - AudioGallery', () => {
             expect(audioGallery.title).toBe('Audio Gallery');
             expect(audioGallery.icon).toBe('audio_gallery');
             expect(audioGallery.browser).toBeDefined();
-            expect(audioGallery.onSelectfunction).toBeNull();
         });
 
         it('should initialize with plugin options', () => {
@@ -100,60 +99,51 @@ describe('Plugins - Browser - AudioGallery', () => {
             it('should open browser without onSelectfunction', () => {
                 audioGallery.open();
 
-                expect(audioGallery.onSelectfunction).toBeUndefined();
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: undefined });
             });
 
             it('should open browser with custom onSelectfunction', () => {
                 const customHandler = jest.fn();
                 audioGallery.open(customHandler);
 
-                expect(audioGallery.onSelectfunction).toBe(customHandler);
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
             });
         });
 
         describe('close', () => {
-            it('should close browser and reset onSelectfunction', () => {
-                const customHandler = jest.fn();
-                audioGallery.open(customHandler);
-
-                expect(audioGallery.onSelectfunction).toBe(customHandler);
-
+            it('should delegate closing to Browser', () => {
                 audioGallery.close();
-
-                expect(audioGallery.onSelectfunction).toBeNull();
-                expect(mockBrowser.close).toHaveBeenCalled();
+                expect(mockBrowser.close).toHaveBeenCalledTimes(1);
             });
         });
     });
 
     describe('Item selection handling', () => {
+        let insertFromBrowser;
+        const getSelectorHandler = () => require('../../../../src/modules/contract').Browser.mock.calls[0][2].selectorHandler;
+
+        beforeEach(() => {
+            insertFromBrowser = kernel.$.plugins.audio.insertFromBrowser = jest.fn();
+        });
+
         describe('with custom onSelectfunction', () => {
-            it('should call custom handler when item is selected', () => {
+            it('should hand the callback to Browser; selectorHandler only inserts', () => {
                 const customHandler = jest.fn();
-                const mockTarget = {
-                    getAttribute: jest.fn(),
-                    alt: 'Test audio'
-                };
+                const mockTarget = { getAttribute: jest.fn(), alt: 'Test audio' };
 
                 audioGallery.open(customHandler);
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
 
-                // Get the selectorHandler from Browser constructor
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
+                // Browser calls the callback instead of selectorHandler; selectorHandler itself is the default insertion
+                getSelectorHandler()(mockTarget);
 
-                selectorHandler(mockTarget);
-
-                expect(customHandler).toHaveBeenCalledWith(mockTarget);
-                expect(kernel.plugins.audio.modalInit).not.toHaveBeenCalled();
-                expect(kernel.plugins.audio.submitURL).not.toHaveBeenCalled();
+                expect(customHandler).not.toHaveBeenCalled();
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
             });
         });
 
         describe('without custom onSelectfunction', () => {
-            it('should use default audio creation', () => {
+            it('should delegate insertion of the clicked item to audio.insertFromBrowser', () => {
                 const mockTarget = {
                     getAttribute: jest.fn((attr) => {
                         if (attr === 'data-command') return '/path/to/audio.mp3';
@@ -162,33 +152,26 @@ describe('Plugins - Browser - AudioGallery', () => {
                 };
 
                 audioGallery.open();
+                getSelectorHandler()(mockTarget);
 
-                // Get the selectorHandler from Browser constructor
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.audio.modalInit).toHaveBeenCalled();
-                expect(kernel.plugins.audio.submitURL).toHaveBeenCalledWith('/path/to/audio.mp3');
+                expect(insertFromBrowser).toHaveBeenCalledTimes(1);
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
+                // The gallery no longer submits the URL itself
+                expect(kernel.$.plugins.audio.modalInit).not.toHaveBeenCalled();
+                expect(kernel.$.plugins.audio.submitURL).not.toHaveBeenCalled();
             });
 
-            it('should handle null data-command attribute', () => {
+            it('should pass an item with a null data-command through unchanged', () => {
                 const mockTarget = {
                     getAttribute: jest.fn().mockReturnValue(null)
                 };
 
                 audioGallery.open();
 
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.audio.modalInit).toHaveBeenCalled();
-                expect(kernel.plugins.audio.submitURL).toHaveBeenCalledWith(null);
+                expect(() => {
+                    getSelectorHandler()(mockTarget);
+                }).not.toThrow();
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
             });
         });
     });

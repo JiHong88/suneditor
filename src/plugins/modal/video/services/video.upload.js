@@ -52,11 +52,8 @@ export class VideoUploadService {
 		const videoTag = this.#main.createVideoTag();
 
 		for (let i = 0, len = fileList.length; i < len; i++) {
-			const ctag = info.isUpdate
-				? info.element
-				: /** @type {HTMLIFrameElement|HTMLVideoElement} */ (videoTag.cloneNode(false));
 			this.#main.create(
-				ctag,
+				/** @type {HTMLVideoElement} */ (videoTag.cloneNode(false)),
 				fileList[i].url,
 				info.inputWidth,
 				info.inputHeight,

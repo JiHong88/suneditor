@@ -923,4 +923,53 @@ describe('Audio Plugin', () => {
 			}
 		});
 	});
+
+	// Moved from audioGallery.spec (#SetItem): browser-item insertion is now owned by the audio plugin.
+	describe('insertFromBrowser()', () => {
+		const createItem = (src = '/path/to/audio.mp3') => {
+			const item = document.createElement('div');
+			item.setAttribute('data-command', src);
+			item.setAttribute('data-name', 'audio.mp3');
+			return item;
+		};
+
+		it('should reset the modal and submit the item URL', async () => {
+			const modalInit = jest.spyOn(audio, 'modalInit').mockImplementation(() => {});
+			const submitURL = jest.spyOn(audio, 'submitURL').mockResolvedValue(true);
+
+			const result = await audio.insertFromBrowser(createItem());
+
+			expect(modalInit).toHaveBeenCalledTimes(1);
+			expect(submitURL).toHaveBeenCalledWith('/path/to/audio.mp3');
+			expect(modalInit.mock.invocationCallOrder[0]).toBeLessThan(submitURL.mock.invocationCallOrder[0]);
+			expect(result).toBe(true);
+		});
+
+		it('should return the submitURL result (canceled insertion)', async () => {
+			jest.spyOn(audio, 'modalInit').mockImplementation(() => {});
+			jest.spyOn(audio, 'submitURL').mockResolvedValue(false);
+
+			await expect(audio.insertFromBrowser(createItem())).resolves.toBe(false);
+		});
+
+		it('should insert the audio component with the item URL', async () => {
+			const createSpy = jest.spyOn(audio, 'create').mockImplementation(() => {});
+			kernel.$.eventManager.triggerEvent.mockResolvedValueOnce(true);
+
+			const result = await audio.insertFromBrowser(createItem('https://cdn.example.com/a/song.mp3'));
+
+			expect(result).toBe(true);
+			expect(kernel.$.eventManager.triggerEvent).toHaveBeenCalledWith(
+				'onAudioUploadBefore',
+				expect.objectContaining({ info: expect.objectContaining({ url: 'https://cdn.example.com/a/song.mp3' }) })
+			);
+			expect(createSpy).toHaveBeenCalledWith(
+				expect.anything(),
+				'https://cdn.example.com/a/song.mp3',
+				{ name: 'song.mp3', size: 0 },
+				false,
+				true
+			);
+		});
+	});
 });

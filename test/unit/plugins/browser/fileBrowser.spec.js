@@ -43,7 +43,6 @@ describe('Plugins - Browser - FileBrowser', () => {
             expect(fileBrowser.title).toBe('File Browser');
             expect(fileBrowser.icon).toBe('file_browser');
             expect(fileBrowser.browser).toBeDefined();
-            expect(fileBrowser.onSelectfunction).toBeNull();
         });
 
         it('should initialize with plugin options', () => {
@@ -122,131 +121,159 @@ describe('Plugins - Browser - FileBrowser', () => {
             it('should open browser without onSelectfunction', () => {
                 fileBrowser.open();
 
-                expect(fileBrowser.onSelectfunction).toBeUndefined();
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: undefined });
             });
 
             it('should open browser with custom onSelectfunction', () => {
                 const customHandler = jest.fn();
                 fileBrowser.open(customHandler);
 
-                expect(fileBrowser.onSelectfunction).toBe(customHandler);
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
             });
         });
 
         describe('close', () => {
-            it('should close browser and reset onSelectfunction', () => {
-                const customHandler = jest.fn();
-                fileBrowser.open(customHandler);
-
-                expect(fileBrowser.onSelectfunction).toBe(customHandler);
-
+            it('should delegate closing to Browser', () => {
                 fileBrowser.close();
-
-                expect(fileBrowser.onSelectfunction).toBeNull();
-                expect(mockBrowser.close).toHaveBeenCalled();
+                expect(mockBrowser.close).toHaveBeenCalledTimes(1);
             });
         });
     });
 
     describe('Item selection handling', () => {
+        const INSERT_PLUGINS = { image: 'image', video: 'video', audio: 'audio', file: 'fileUpload' };
+        const GALLERIES = ['imageGallery', 'videoGallery', 'audioGallery', 'fileGallery'];
+        const getSelectorHandler = () => require('../../../../src/modules/contract').Browser.mock.calls[0][2].selectorHandler;
+        const createTarget = (type, src = '/path/to/item') => ({
+            getAttribute: jest.fn((attr) => {
+                if (attr === 'data-type') return type;
+                if (attr === 'data-command') return src;
+                return null;
+            })
+        });
+
+        beforeEach(() => {
+            for (const key of Object.values(INSERT_PLUGINS)) {
+                kernel.$.plugins[key].insertFromBrowser = jest.fn();
+            }
+        });
+
+        const expectNothingInserted = () => {
+            for (const key of Object.values(INSERT_PLUGINS)) {
+                expect(kernel.$.plugins[key].insertFromBrowser).not.toHaveBeenCalled();
+            }
+            for (const key of GALLERIES) {
+                expect(kernel.$.plugins[key].browser.selectorHandler).not.toHaveBeenCalled();
+            }
+        };
+
         describe('with custom onSelectfunction', () => {
-            it('should call custom handler when item is selected', () => {
+            it('should hand the callback to Browser; selectorHandler only inserts', () => {
                 const customHandler = jest.fn();
-                const mockTarget = {
-                    getAttribute: jest.fn()
-                };
+                const mockTarget = createTarget('image');
 
                 fileBrowser.open(customHandler);
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
 
-                // Get the selectorHandler from Browser constructor
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
+                // Browser calls the callback instead of selectorHandler; selectorHandler itself is the default insertion
+                getSelectorHandler()(mockTarget);
 
-                selectorHandler(mockTarget);
-
-                expect(customHandler).toHaveBeenCalledWith(mockTarget);
-                expect(kernel.plugins.imageGallery.browser.selectorHandler).not.toHaveBeenCalled();
+                expect(customHandler).not.toHaveBeenCalled();
+                expect(kernel.$.plugins.image.insertFromBrowser).toHaveBeenCalledWith(mockTarget);
             });
         });
 
         describe('without custom onSelectfunction', () => {
-            let selectorHandler;
-
             beforeEach(() => {
                 fileBrowser.open();
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                selectorHandler = browserOptions.selectorHandler;
             });
 
-            it('should delegate to imageGallery for image type', () => {
-                const mockTarget = {
-                    getAttribute: jest.fn().mockReturnValue('image')
-                };
+            it.each(Object.entries(INSERT_PLUGINS))('should route a "%s" item to %s.insertFromBrowser', (type, key) => {
+                const mockTarget = createTarget(type);
 
-                selectorHandler(mockTarget);
+                getSelectorHandler()(mockTarget);
 
-                expect(kernel.plugins.imageGallery.browser.selectorHandler).toHaveBeenCalledWith(mockTarget);
+                expect(kernel.$.plugins[key].insertFromBrowser).toHaveBeenCalledTimes(1);
+                expect(kernel.$.plugins[key].insertFromBrowser).toHaveBeenCalledWith(mockTarget);
+                for (const other of Object.values(INSERT_PLUGINS)) {
+                    if (other !== key) expect(kernel.$.plugins[other].insertFromBrowser).not.toHaveBeenCalled();
+                }
             });
 
-            it('should delegate to videoGallery for video type', () => {
-                const mockTarget = {
-                    getAttribute: jest.fn().mockReturnValue('video')
-                };
+            it.each(Object.entries(INSERT_PLUGINS))('should insert a "%s" item without any gallery plugin registered', (type, key) => {
+                for (const gallery of GALLERIES) delete kernel.$.plugins[gallery];
+                const mockTarget = createTarget(type);
 
-                selectorHandler(mockTarget);
+                getSelectorHandler()(mockTarget);
 
-                expect(kernel.plugins.videoGallery.browser.selectorHandler).toHaveBeenCalledWith(mockTarget);
+                expect(kernel.$.plugins[key].insertFromBrowser).toHaveBeenCalledWith(mockTarget);
             });
 
-            it('should delegate to audioGallery for audio type', () => {
-                const mockTarget = {
-                    getAttribute: jest.fn().mockReturnValue('audio')
-                };
+            it('should not go through the gallery plugins', () => {
+                getSelectorHandler()(createTarget('image'));
 
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.audioGallery.browser.selectorHandler).toHaveBeenCalledWith(mockTarget);
+                for (const key of GALLERIES) {
+                    expect(kernel.$.plugins[key].browser.selectorHandler).not.toHaveBeenCalled();
+                }
             });
 
-            it('should delegate to fileGallery for file type', () => {
-                const mockTarget = {
-                    getAttribute: jest.fn().mockReturnValue('file')
-                };
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.fileGallery.browser.selectorHandler).toHaveBeenCalledWith(mockTarget);
-            });
-
-            it('should handle unknown type gracefully', () => {
-                const mockTarget = {
-                    getAttribute: jest.fn().mockReturnValue('unknown')
-                };
+            it('should report an unknown type without inserting', () => {
+                const error = jest.spyOn(console, 'error').mockImplementation(() => {});
 
                 expect(() => {
-                    selectorHandler(mockTarget);
+                    getSelectorHandler()(createTarget('unknown', '/x.bin'));
                 }).not.toThrow();
 
-                // No handler should be called for unknown types
-                expect(kernel.plugins.imageGallery.browser.selectorHandler).not.toHaveBeenCalled();
-                expect(kernel.plugins.videoGallery.browser.selectorHandler).not.toHaveBeenCalled();
-                expect(kernel.plugins.audioGallery.browser.selectorHandler).not.toHaveBeenCalled();
-                expect(kernel.plugins.fileGallery.browser.selectorHandler).not.toHaveBeenCalled();
+                expect(error).toHaveBeenCalledTimes(1);
+                expect(error).toHaveBeenCalledWith(
+                    expect.stringContaining('[SUNEDITOR.plugin.fileBrowser.error] Item "type" must be'),
+                    { type: 'unknown', src: '/x.bin' }
+                );
+                error.mockRestore();
+
+                expectNothingInserted();
             });
 
-            it('should handle null type', () => {
-                const mockTarget = {
-                    getAttribute: jest.fn().mockReturnValue(null)
-                };
+            it('should report a missing type without inserting', () => {
+                const error = jest.spyOn(console, 'error').mockImplementation(() => {});
 
                 expect(() => {
-                    selectorHandler(mockTarget);
+                    getSelectorHandler()(createTarget(null, '/x.bin'));
                 }).not.toThrow();
+
+                expect(error).toHaveBeenCalledTimes(1);
+                expect(error).toHaveBeenCalledWith(
+                    expect.stringContaining('[SUNEDITOR.plugin.fileBrowser.error] Item "type" must be'),
+                    { type: null, src: '/x.bin' }
+                );
+                error.mockRestore();
+
+                expectNothingInserted();
             });
+
+            it.each(Object.entries(INSERT_PLUGINS))(
+                'should report a missing insertion plugin for a "%s" item without throwing',
+                (type, key) => {
+                    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+                    delete kernel.$.plugins[key];
+                    const mockTarget = createTarget(type, '/path/to/item');
+
+                    expect(() => {
+                        getSelectorHandler()(mockTarget);
+                    }).not.toThrow();
+
+                    expect(error).toHaveBeenCalledTimes(1);
+                    expect(error).toHaveBeenCalledWith(
+                        `[SUNEDITOR.plugin.fileBrowser.error] The "${key}" plugin is required to insert "${type}" items.`,
+                        { type, src: '/path/to/item' }
+                    );
+                    error.mockRestore();
+
+                    for (const other of Object.values(INSERT_PLUGINS)) {
+                        if (other !== key) expect(kernel.$.plugins[other].insertFromBrowser).not.toHaveBeenCalled();
+                    }
+                }
+            );
         });
     });
 
@@ -292,29 +319,13 @@ describe('Plugins - Browser - FileBrowser', () => {
             }).not.toThrow();
         });
 
-        it('should handle missing gallery plugins gracefully', () => {
-            kernel.plugins = {};
+        it('should construct without gallery or insertion plugins', () => {
+            for (const key of ['image', 'video', 'audio', 'fileUpload', 'imageGallery', 'videoGallery', 'audioGallery', 'fileGallery']) {
+                delete kernel.$.plugins[key];
+            }
 
             expect(() => {
                 new FileBrowser(kernel, {});
-            }).not.toThrow();
-        });
-
-        it('should handle item selection with missing gallery plugins', () => {
-            kernel.plugins = {};
-            const mockTarget = {
-                getAttribute: jest.fn().mockReturnValue('image')
-            };
-
-            fileBrowser.open();
-
-            const { Browser } = require('../../../../src/modules/contract');
-            const browserOptions = Browser.mock.calls[0][2];
-            const selectorHandler = browserOptions.selectorHandler;
-
-            // Missing plugins should not cause errors, just do nothing
-            expect(() => {
-                selectorHandler(mockTarget);
             }).not.toThrow();
         });
     });

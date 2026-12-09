@@ -456,6 +456,19 @@ describe('converter helper', () => {
 			const result = converter.addUrlQuery('https://example.com', '');
 			expect(result).toBe('https://example.com');
 		});
+
+		it('should keep the hash at the end', () => {
+			expect(converter.addUrlQuery('https://player.vimeo.com/video/1#t=30s', 'autoplay=1')).toBe(
+				'https://player.vimeo.com/video/1?autoplay=1#t=30s',
+			);
+			expect(converter.addUrlQuery('https://player.vimeo.com/video/1?h=abc#t=30s', 'autoplay=1')).toBe(
+				'https://player.vimeo.com/video/1?autoplay=1&h=abc#t=30s',
+			);
+		});
+
+		it('should not leave a trailing & for an empty existing query', () => {
+			expect(converter.addUrlQuery('https://example.com?', 'a=1')).toBe('https://example.com?a=1');
+		});
 	});
 
 	describe('_setDefaultOptionStyle', () => {

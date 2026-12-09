@@ -484,21 +484,26 @@ export function spanToStyleNode(styleToTag, node) {
 }
 
 /**
- * Adds a query string to a URL. If the URL already contains a query string, the new query is appended to the existing one.
+ * Adds a query string to a URL. If the URL already contains a query string, the new query is put before the existing one.
+ * - The `#hash` stays at the end (e.g. a Vimeo `#t=30s` start time).
  * @param {string} url The original URL to which the query string will be added.
  * @param {string} query The query string to be added to the URL.
  * @returns {string} The updated URL with the query string appended.
  */
 export function addUrlQuery(url, query) {
-	if (query.length > 0) {
-		if (/\?/.test(url)) {
-			const splitUrl = url.split('?');
-			url = splitUrl[0] + '?' + query + '&' + splitUrl[1];
-		} else {
-			url += '?' + query;
-		}
+	if (!query) return url;
+
+	const hashIndex = url.indexOf('#');
+	const hash = hashIndex === -1 ? '' : url.slice(hashIndex);
+	const base = hashIndex === -1 ? url : url.slice(0, hashIndex);
+
+	const queryIndex = base.indexOf('?');
+	if (queryIndex === -1) {
+		return base + '?' + query + hash;
 	}
-	return url;
+
+	const search = base.slice(queryIndex + 1);
+	return base.slice(0, queryIndex + 1) + query + (search ? '&' + search : '') + hash;
 }
 
 /**

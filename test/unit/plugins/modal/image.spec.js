@@ -1494,7 +1494,7 @@ describe('Image Plugin', () => {
 			// expect(mockFigure.CreateInlineContainer).toHaveBeenCalled();
 		});
 
-		it('should handle anchor creation in fileCheck', () => {
+		it('should not build a link from the modal form in fileCheck', () => {
 			image.sizeService.getInputSize = jest.fn().mockReturnValue({ w: '300px', h: '200px' });
 			const result = image.retainFormat();
 			const mockElement = {
@@ -1539,8 +1539,8 @@ describe('Image Plugin', () => {
 
 			result.method(mockElement);
 
-			// parentElement is null → no override URL is forwarded to anchor.create.
-			expect(image.anchor.create).toHaveBeenCalledWith(true, null);
+			// the link is kept from the image's parent, never rebuilt from the (closed) modal form
+			expect(image.anchor.create).not.toHaveBeenCalled();
 		});
 	});
 
@@ -1666,6 +1666,112 @@ describe('Image Plugin', () => {
 
 			expect(percentImage.state.onlyPercentage).toBe(true);
 			expect(percentImage.state.sizeUnit).toBe('%');
+		});
+	});
+
+	// Moved from imageGallery.spec (#SetItem): browser-item insertion is now owned by the image plugin.
+	describe('insertFromBrowser', () => {
+		const createItem = ({ src = '/path/to/image.jpg', name = 'test-image.jpg', alt = 'Test image' } = {}) => {
+			const item = document.createElement('img');
+			item.setAttribute('data-command', src);
+			item.setAttribute('data-name', name);
+			item.alt = alt;
+			return item;
+		};
+
+		const setup = (pluginOptions) => {
+			const plugin = new Image(kernel, pluginOptions);
+			const modalInit = jest.spyOn(plugin, 'modalInit').mockImplementation(() => {});
+			const create = jest.spyOn(plugin, 'create').mockImplementation(() => {});
+			const createInline = jest.spyOn(plugin, 'createInline').mockImplementation(() => {});
+			return { plugin, modalInit, create, createInline };
+		};
+
+		it('should insert a block image with the default size, file name and alt', () => {
+			const { plugin, modalInit, create, createInline } = setup({ defaultWidth: '100%' });
+
+			plugin.insertFromBrowser(createItem());
+
+			expect(modalInit).toHaveBeenCalledTimes(1);
+			expect(create).toHaveBeenCalledWith(
+				'/path/to/image.jpg',
+				null,
+				'100%',
+				'',
+				'none',
+				{ name: 'test-image.jpg', size: 0 },
+				'Test image',
+				true,
+			);
+			expect(modalInit.mock.invocationCallOrder[0]).toBeLessThan(create.mock.invocationCallOrder[0]);
+			expect(createInline).not.toHaveBeenCalled();
+		});
+
+		it('should convert "auto" default sizes to empty strings', () => {
+			const { plugin, create } = setup({});
+			expect(plugin.pluginOptions.defaultWidth).toBe('auto');
+			expect(plugin.pluginOptions.defaultHeight).toBe('auto');
+
+			plugin.insertFromBrowser(createItem());
+
+			expect(create).toHaveBeenCalledWith(
+				'/path/to/image.jpg',
+				null,
+				'',
+				'',
+				'none',
+				{ name: 'test-image.jpg', size: 0 },
+				'Test image',
+				true,
+			);
+		});
+
+		it('should use numeric default sizes as pixel values', () => {
+			const { plugin, create } = setup({ defaultWidth: 300, defaultHeight: 200 });
+
+			plugin.insertFromBrowser(createItem());
+
+			expect(create).toHaveBeenCalledWith(
+				'/path/to/image.jpg',
+				null,
+				'300px',
+				'200px',
+				'none',
+				{ name: 'test-image.jpg', size: 0 },
+				'Test image',
+				true,
+			);
+		});
+
+		it('should insert an inline image when the format type is inline after modalInit', () => {
+			const { plugin, modalInit, create, createInline } = setup({ defaultWidth: '100%' });
+			// modalInit applies `defaultFormatType: 'inline'`
+			modalInit.mockImplementation(() => {
+				plugin.as = 'inline';
+			});
+
+			plugin.insertFromBrowser(createItem());
+
+			expect(create).not.toHaveBeenCalled();
+			expect(createInline).toHaveBeenCalledWith(
+				'/path/to/image.jpg',
+				null,
+				'100%',
+				'',
+				{ name: 'test-image.jpg', size: 0 },
+				'Test image',
+				true,
+			);
+		});
+
+		it('should pass an empty alt and a null file name when the item has no metadata', () => {
+			const { plugin, create } = setup({});
+			const item = document.createElement('img');
+			item.setAttribute('data-command', '/bare.png');
+
+			plugin.insertFromBrowser(item);
+
+			expect(create).toHaveBeenCalledWith('/bare.png', null, '', '', 'none', { name: null, size: 0 }, '', true);
 		});
 	});
 });

@@ -52,9 +52,6 @@ class AudioGallery extends PluginBrowser {
 		this.title = this.$.lang.audioGallery;
 		this.icon = 'audio_gallery';
 
-		// members
-		this.onSelectfunction = null;
-
 		// modules
 		const thumbnail =
 			typeof pluginOptions.thumbnail === 'string' ? pluginOptions.thumbnail : this.$.icons.audio_thumbnail;
@@ -78,8 +75,7 @@ class AudioGallery extends PluginBrowser {
 	 * @type {PluginBrowser['open']}
 	 */
 	open(onSelectfunction) {
-		this.onSelectfunction = onSelectfunction;
-		this.browser.open();
+		this.browser.open({ onSelectfunction });
 	}
 
 	/**
@@ -87,7 +83,6 @@ class AudioGallery extends PluginBrowser {
 	 * @type {PluginBrowser['close']}
 	 */
 	close() {
-		this.onSelectfunction = null;
 		this.browser.close();
 	}
 
@@ -96,12 +91,7 @@ class AudioGallery extends PluginBrowser {
 	 * @param {HTMLElement} target - Target element
 	 */
 	#SetItem(target) {
-		if (this.onSelectfunction) {
-			this.onSelectfunction(target);
-		} else {
-			this.$.plugins.audio.modalInit();
-			this.$.plugins.audio.submitURL(target.getAttribute('data-command'));
-		}
+		this.$.plugins.audio.insertFromBrowser(target);
 	}
 }
 

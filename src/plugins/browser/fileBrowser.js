@@ -1,8 +1,18 @@
 import { PluginBrowser } from '../../interfaces';
 import { Browser } from '../../modules/contract';
 
+/** Item `type` → the plugin that inserts it */
+const INSERT_PLUGINS = new Map([
+	['image', 'image'],
+	['video', 'video'],
+	['audio', 'audio'],
+	['file', 'fileUpload'],
+]);
+
 /**
  * @typedef {Object} FileBrowserPluginOptions
+ * - Each item needs a `type`: `image`, `video`, `audio` or `file`. It is inserted by the `image`, `video`, `audio`
+ *   or `fileUpload` plugin, which must be registered; the gallery plugins are not needed.
  * @property {Object<string, *>|Array<*>} [data] - Direct data without server calls (bypasses URL fetch).
  * @property {string} [url] - Server request URL
  * - The server must return a nested folder structure.
@@ -15,7 +25,7 @@ import { Browser } from '../../modules/contract';
  *       "name": "Root",
  *       "default": true,
  *       "_data": [
- *         { "src": "https://example.com/file1.pdf", "name": "file1.pdf" }
+ *         { "src": "https://example.com/file1.pdf", "name": "file1.pdf", "type": "file" }
  *       ],
  *       "documents": {
  *         "name": "Documents",
@@ -66,9 +76,6 @@ class FileBrowser extends PluginBrowser {
 		this.title = this.$.lang.fileBrowser;
 		this.icon = 'file_browser';
 
-		// members
-		this.onSelectfunction = null;
-
 		// modules
 		const thumbnail = {
 			video: this.$.icons.video_thumbnail,
@@ -103,8 +110,7 @@ class FileBrowser extends PluginBrowser {
 	 * @type {PluginBrowser['open']}
 	 */
 	open(onSelectfunction) {
-		this.onSelectfunction = onSelectfunction;
-		this.browser.open();
+		this.browser.open({ onSelectfunction });
 	}
 
 	/**
@@ -112,7 +118,6 @@ class FileBrowser extends PluginBrowser {
 	 * @type {PluginBrowser['close']}
 	 */
 	close() {
-		this.onSelectfunction = null;
 		this.browser.close();
 	}
 
@@ -121,29 +126,29 @@ class FileBrowser extends PluginBrowser {
 	 * @param {HTMLElement} target - Target element
 	 */
 	#SetItem(target) {
-		if (this.onSelectfunction) {
-			this.onSelectfunction(target);
-		} else {
-			const type = target.getAttribute('data-type');
-			switch (type) {
-				case 'image': {
-					this.$.plugins.imageGallery.browser.selectorHandler(target);
-					break;
-				}
-				case 'video': {
-					this.$.plugins.videoGallery.browser.selectorHandler(target);
-					break;
-				}
-				case 'audio': {
-					this.$.plugins.audioGallery.browser.selectorHandler(target);
-					break;
-				}
-				case 'file': {
-					this.$.plugins.fileGallery.browser.selectorHandler(target);
-					break;
-				}
-			}
+		const type = target.getAttribute('data-type');
+		const key = INSERT_PLUGINS.get(type);
+		if (!key) {
+			console.error(
+				'[SUNEDITOR.plugin.fileBrowser.error] Item "type" must be "image", "video", "audio" or "file".',
+				{ type, src: target.getAttribute('data-command') },
+			);
+			return;
 		}
+
+		const plugin = this.$.plugins[key];
+		if (!plugin) {
+			console.error(
+				`[SUNEDITOR.plugin.fileBrowser.error] The "${key}" plugin is required to insert "${type}" items.`,
+				{
+					type,
+					src: target.getAttribute('data-command'),
+				},
+			);
+			return;
+		}
+
+		plugin.insertFromBrowser(target);
 	}
 }
 

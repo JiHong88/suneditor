@@ -43,7 +43,6 @@ describe('Plugins - Browser - VideoGallery', () => {
             expect(videoGallery.title).toBe('Video Gallery');
             expect(videoGallery.icon).toBe('video_gallery');
             expect(videoGallery.browser).toBeDefined();
-            expect(videoGallery.onSelectfunction).toBeNull();
         });
 
         it('should initialize with plugin options', () => {
@@ -57,18 +56,12 @@ describe('Plugins - Browser - VideoGallery', () => {
             expect(gallery).toBeInstanceOf(VideoGallery);
         });
 
-        it('should set default dimensions from video plugin options', () => {
-            expect(videoGallery.width).toBe('560px');
-            expect(videoGallery.height).toBe('315px');
-        });
-
-        it('should handle auto dimensions', () => {
-            kernel.plugins.video.pluginOptions.defaultWidth = 'auto';
-            kernel.plugins.video.pluginOptions.defaultHeight = 'auto';
+        it('should not resolve insertion size itself (owned by video.insertFromBrowser)', () => {
+            delete kernel.$.plugins.video;
 
             const gallery = new VideoGallery(kernel, {});
-            expect(gallery.width).toBe('');
-            expect(gallery.height).toBe('');
+            expect(gallery).not.toHaveProperty('width');
+            expect(gallery).not.toHaveProperty('height');
         });
 
         it('should handle string thumbnail', () => {
@@ -114,156 +107,73 @@ describe('Plugins - Browser - VideoGallery', () => {
             it('should open browser without onSelectfunction', () => {
                 videoGallery.open();
 
-                expect(videoGallery.onSelectfunction).toBeUndefined();
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: undefined });
             });
 
             it('should open browser with custom onSelectfunction', () => {
                 const customHandler = jest.fn();
                 videoGallery.open(customHandler);
 
-                expect(videoGallery.onSelectfunction).toBe(customHandler);
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
             });
         });
 
         describe('close', () => {
-            it('should close browser and reset onSelectfunction', () => {
-                const customHandler = jest.fn();
-                videoGallery.open(customHandler);
-
-                expect(videoGallery.onSelectfunction).toBe(customHandler);
-
+            it('should delegate closing to Browser', () => {
                 videoGallery.close();
-
-                expect(videoGallery.onSelectfunction).toBeNull();
-                expect(mockBrowser.close).toHaveBeenCalled();
+                expect(mockBrowser.close).toHaveBeenCalledTimes(1);
             });
         });
     });
 
     describe('Item selection handling', () => {
+        let insertFromBrowser;
+        const getSelectorHandler = () => require('../../../../src/modules/contract').Browser.mock.calls[0][2].selectorHandler;
+
+        beforeEach(() => {
+            insertFromBrowser = kernel.$.plugins.video.insertFromBrowser = jest.fn();
+        });
+
         describe('with custom onSelectfunction', () => {
-            it('should call custom handler when item is selected', () => {
+            it('should hand the callback to Browser; selectorHandler only inserts', () => {
                 const customHandler = jest.fn();
-                const mockTarget = {
-                    getAttribute: jest.fn(),
-                    alt: 'Test video'
-                };
+                const mockTarget = { getAttribute: jest.fn(), alt: 'Test video' };
 
                 videoGallery.open(customHandler);
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
 
-                // Get the selectorHandler from Browser constructor
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
+                // Browser calls the callback instead of selectorHandler; selectorHandler itself is the default insertion
+                getSelectorHandler()(mockTarget);
 
-                selectorHandler(mockTarget);
-
-                expect(customHandler).toHaveBeenCalledWith(mockTarget);
-                expect(kernel.plugins.video.modalInit).not.toHaveBeenCalled();
+                expect(customHandler).not.toHaveBeenCalled();
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
             });
         });
 
         describe('without custom onSelectfunction', () => {
-            it('should use default video creation with processed URL', () => {
+            it.each(['video', 'iframe'])('should delegate a data-frame="%s" item to video.insertFromBrowser', (frame) => {
                 const mockTarget = {
                     getAttribute: jest.fn((attr) => {
                         if (attr === 'data-name') return 'test-video.mp4';
                         if (attr === 'data-command') return '/path/to/video.mp4';
-                        if (attr === 'data-frame') return 'video';
+                        if (attr === 'data-frame') return frame;
                         if (attr === 'data-thumbnail') return '/thumb.jpg';
                         return '';
                     })
                 };
 
                 videoGallery.open();
+                getSelectorHandler()(mockTarget);
 
-                // Get the selectorHandler from Browser constructor
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.video.findProcessUrl).toHaveBeenCalledWith('/path/to/video.mp4');
-                expect(kernel.plugins.video.modalInit).toHaveBeenCalled();
-                expect(kernel.plugins.video.createVideoTag).toHaveBeenCalledWith({ poster: '/thumb.jpg' });
-                expect(kernel.plugins.video.create).toHaveBeenCalledWith(
-                    '<video></video>',
-                    'processed-url',
-                    '560px',
-                    '315px',
-                    'none',
-                    false,
-                    { name: 'test-video.mp4', size: 0 },
-                    true
-                );
-            });
-
-            it('should use iframe tag for iframe frame type', () => {
-                const mockTarget = {
-                    getAttribute: jest.fn((attr) => {
-                        if (attr === 'data-name') return 'test-video.mp4';
-                        if (attr === 'data-command') return '/path/to/video.mp4';
-                        if (attr === 'data-frame') return 'iframe';
-                        if (attr === 'data-thumbnail') return '/thumb.jpg';
-                        return '';
-                    })
-                };
-
-                videoGallery.open();
-
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.video.createIframeTag).toHaveBeenCalledWith({ poster: '/thumb.jpg' });
-                expect(kernel.plugins.video.create).toHaveBeenCalledWith(
-                    '<iframe></iframe>',
-                    'processed-url',
-                    '560px',
-                    '315px',
-                    'none',
-                    false,
-                    { name: 'test-video.mp4', size: 0 },
-                    true
-                );
-            });
-
-            it('should handle URL without processing when findProcessUrl returns null', () => {
-                kernel.plugins.video.findProcessUrl.mockReturnValue(null);
-
-                const mockTarget = {
-                    getAttribute: jest.fn((attr) => {
-                        if (attr === 'data-name') return 'test-video.mp4';
-                        if (attr === 'data-command') return '/original-url.mp4';
-                        if (attr === 'data-frame') return 'video';
-                        if (attr === 'data-thumbnail') return '/thumb.jpg';
-                        return '';
-                    })
-                };
-
-                videoGallery.open();
-
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.video.create).toHaveBeenCalledWith(
-                    '<video></video>',
-                    '/original-url.mp4',
-                    '560px',
-                    '315px',
-                    'none',
-                    false,
-                    { name: 'test-video.mp4', size: 0 },
-                    true
-                );
+                expect(insertFromBrowser).toHaveBeenCalledTimes(1);
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
+                // URL processing, tag building and insertion are no longer done by the gallery
+                const video = kernel.$.plugins.video;
+                expect(video.findProcessUrl).not.toHaveBeenCalled();
+                expect(video.createVideoTag).not.toHaveBeenCalled();
+                expect(video.createIframeTag).not.toHaveBeenCalled();
+                expect(video.modalInit).not.toHaveBeenCalled();
+                expect(video.create).not.toHaveBeenCalled();
             });
         });
     });
@@ -310,20 +220,8 @@ describe('Plugins - Browser - VideoGallery', () => {
             }).not.toThrow();
         });
 
-        it('should handle missing video plugin gracefully', () => {
-            kernel.plugins.video = {
-                pluginOptions: {
-                    defaultWidth: 'auto',
-                    defaultHeight: 'auto'
-                }
-            };
-
-            expect(() => {
-                new VideoGallery(kernel, {});
-            }).not.toThrow();
-        });
-
-        it('should handle item selection with missing data attributes', () => {
+        it('should pass an item with missing data attributes through unchanged', () => {
+            const insertFromBrowser = (kernel.$.plugins.video.insertFromBrowser = jest.fn());
             const mockTarget = {
                 getAttribute: jest.fn().mockReturnValue(null)
             };
@@ -331,12 +229,12 @@ describe('Plugins - Browser - VideoGallery', () => {
             videoGallery.open();
 
             const { Browser } = require('../../../../src/modules/contract');
-            const browserOptions = Browser.mock.calls[0][2];
-            const selectorHandler = browserOptions.selectorHandler;
+            const selectorHandler = Browser.mock.calls[0][2].selectorHandler;
 
             expect(() => {
                 selectorHandler(mockTarget);
             }).not.toThrow();
+            expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
         });
     });
 });

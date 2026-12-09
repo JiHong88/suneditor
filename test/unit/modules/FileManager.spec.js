@@ -3,6 +3,9 @@
  */
 
 import FileManager from '../../../src/modules/manager/FileManager';
+import { env } from '../../../src/helper';
+
+const { NO_EVENT } = env;
 
 // Mock ApiManager
 jest.mock('../../../src/modules/manager/ApiManager', () => {
@@ -202,6 +205,75 @@ describe('FileManager', () => {
 		});
 	});
 
+	describe('checkUploadSize', () => {
+		const files = [
+			{ name: 'a.pdf', size: 40 },
+			{ name: 'b.pdf', size: 60 },
+		];
+
+		beforeEach(() => {
+			mock$.ui.alertOpen = jest.fn();
+			mock$.eventManager.triggerEvent.mockResolvedValue(NO_EVENT);
+		});
+
+		it('passes files within the limits without an error', async () => {
+			fileManager.infoList = [{ size: 100 }];
+			await expect(fileManager.checkUploadSize(files, { singleSizeLimit: 60, sizeLimit: 200 })).resolves.toBe(true);
+			expect(mock$.eventManager.triggerEvent).not.toHaveBeenCalled();
+			expect(mock$.ui.alertOpen).not.toHaveBeenCalled();
+		});
+
+		it('passes any size when no limit is set', async () => {
+			fileManager.infoList = [{ size: 1000 }];
+			await expect(fileManager.checkUploadSize(files, { singleSizeLimit: 0, sizeLimit: null })).resolves.toBe(true);
+		});
+
+		it('rejects a file over the single limit', async () => {
+			await expect(fileManager.checkUploadSize(files, { singleSizeLimit: 50 })).resolves.toBe(false);
+			expect(mock$.eventManager.triggerEvent).toHaveBeenCalledWith('onFileUploadError', {
+				error: '[SUNEDITOR.fileUpload.fail] Size of uploadable single file: 0.05KB',
+				limitSize: 50,
+				uploadSize: 60,
+				file: files[1],
+			});
+			expect(mock$.ui.alertOpen).toHaveBeenCalledWith(
+				'[SUNEDITOR.fileUpload.fail] Size of uploadable single file: 0.05KB',
+				'error',
+			);
+		});
+
+		it('rejects files over the total limit, counting the saved files', async () => {
+			fileManager.infoList = [{ size: 30 }];
+			await expect(fileManager.checkUploadSize(files, { sizeLimit: 120 })).resolves.toBe(false);
+			expect(mock$.eventManager.triggerEvent).toHaveBeenCalledWith('onFileUploadError', {
+				error: '[SUNEDITOR.fileUpload.fail] Size of uploadable total files: 0.12KB',
+				limitSize: 120,
+				currentSize: 30,
+				uploadSize: 100,
+			});
+			expect(mock$.ui.alertOpen).toHaveBeenCalledWith(expect.stringContaining('total files'), 'error');
+		});
+
+		it('uses the given current size instead of its own files', async () => {
+			fileManager.infoList = [{ size: 1000 }];
+			await expect(fileManager.checkUploadSize(files, { sizeLimit: 120, currentSize: 10 })).resolves.toBe(true);
+			await expect(fileManager.checkUploadSize(files, { sizeLimit: 120, currentSize: 30 })).resolves.toBe(false);
+			expect(mock$.eventManager.triggerEvent).toHaveBeenCalledWith(
+				'onFileUploadError',
+				expect.objectContaining({ currentSize: 30 }),
+			);
+		});
+
+		it.each([
+			['the onFileUploadError message', 'too big', 'too big'],
+			['the default message for an empty result', '', '[SUNEDITOR.fileUpload.fail] Size of uploadable single file: 0.05KB'],
+		])('alerts %s', async (_, result, alert) => {
+			mock$.eventManager.triggerEvent.mockResolvedValue(result);
+			await fileManager.checkUploadSize(files, { singleSizeLimit: 50 });
+			expect(mock$.ui.alertOpen).toHaveBeenCalledWith(alert, 'error');
+		});
+	});
+
 	describe('_resetInfo', () => {
 		it('should clear infoList', () => {
 			fileManager.infoList = [{ index: 0, size: 100 }, { index: 1, size: 200 }];
@@ -243,6 +315,93 @@ describe('FileManager', () => {
 	});
 
 	describe('_checkInfo', () => {
+		it('moves the info of a re-rendered file to its new node without events', () => {
+			const wysiwyg = mock$.frameContext.get('wysiwyg');
+			wysiwyg.innerHTML = '<img src="https://files.example/a.png" data-se-file-name="a.png">';
+			fileManager._checkInfo(false);
+			const info = fileManager.infoList[0];
+			const before = info.element;
+
+			// undo/redo and setContents rebuild the nodes with the same data-se-index
+			wysiwyg.innerHTML = wysiwyg.innerHTML;
+			const after = wysiwyg.querySelector('img');
+			mock$.eventManager.triggerEvent.mockClear();
+			fileManager._checkInfo(false);
+
+			expect(after).not.toBe(before);
+			expect(info.element).toBe(after);
+			expect(fileManager.infoList).toEqual([info]);
+			expect(mock$.eventManager.triggerEvent).not.toHaveBeenCalled();
+		});
+
+		it('keeps the info on its node while a copy with the same index is in the content', () => {
+			const wysiwyg = mock$.frameContext.get('wysiwyg');
+			wysiwyg.innerHTML = '<img src="https://files.example/b.png">';
+			fileManager._checkInfo(false);
+			const info = fileManager.infoList[0];
+			const original = info.element;
+
+			// pasted from another editor: another file with the same data-se-index
+			const copy = document.createElement('img');
+			copy.src = 'https://files.example/a.png';
+			copy.setAttribute('data-se-index', original.getAttribute('data-se-index'));
+			wysiwyg.appendChild(copy);
+			fileManager._checkInfo(false);
+
+			expect(info.element).toBe(original);
+		});
+
+		it('does not move the info to another file that reuses its index after a re-render', () => {
+			const wysiwyg = mock$.frameContext.get('wysiwyg');
+			wysiwyg.innerHTML = '<img src="https://files.example/y.png">';
+			fileManager._checkInfo(false);
+			const info = fileManager.infoList[0];
+			const index = info.element.getAttribute('data-se-index');
+
+			// undo to a snapshot taken before setContents reset the indexes
+			wysiwyg.innerHTML = `<img src="https://files.example/x.png" data-se-index="${index}">`;
+			fileManager._checkInfo(false);
+
+			expect(wysiwyg.contains(info.element)).toBe(false);
+			expect(info.element.getAttribute('src')).toBe('https://files.example/y.png');
+		});
+
+		it('names a download link without a file name after its URL', () => {
+			fileManager.query = 'a';
+			const anchor = document.createElement('a');
+			anchor.href = 'https://files.example/docs/report.pdf';
+			anchor.setAttribute('download', '');
+			mock$.frameContext.get('wysiwyg').appendChild(anchor);
+
+			fileManager._checkInfo(true);
+
+			expect(fileManager.infoList[0].name).toBe('report.pdf');
+			expect(anchor.getAttribute('data-se-file-name')).toBe('report.pdf');
+		});
+
+		it.each([
+			['a', 'href'],
+			['img', 'src'],
+			['video', 'src'],
+			['audio', 'src'],
+			['iframe', 'src'],
+		])('keeps the URL of %s files and skips unchanged load checks', (tagName, attribute) => {
+			fileManager.query = tagName;
+			const element = document.createElement(tagName);
+			element.setAttribute(attribute, 'https://files.example/file.dat');
+			element.setAttribute('data-se-file-name', 'file.dat');
+			mock$.frameContext.get('wysiwyg').appendChild(element);
+
+			fileManager._checkInfo(true);
+
+			expect(fileManager.infoList[0].src).toBe('https://files.example/file.dat');
+			const info = fileManager.infoList[0];
+			mock$.eventManager.triggerEvent.mockClear();
+			fileManager._checkInfo(true);
+			expect(fileManager.infoList).toEqual([info]);
+			expect(mock$.eventManager.triggerEvent).not.toHaveBeenCalled();
+		});
+
 		it('should handle empty wysiwyg (no matching tags)', () => {
 			const wysiwyg = mock$.frameContext.get('wysiwyg');
 			wysiwyg.innerHTML = '';

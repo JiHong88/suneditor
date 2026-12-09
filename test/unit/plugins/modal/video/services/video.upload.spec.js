@@ -86,22 +86,37 @@ describe('VideoUploadService', () => {
             expect(mockFileManager.upload).not.toHaveBeenCalled();
         });
 
-        it('should NOT call fileManager.upload if uploadUrl is null', () => {
+        it('should report an error instead of uploading if uploadUrl is null', async () => {
             mockMain.pluginOptions.uploadUrl = null;
+            mockEventManager.triggerEvent.mockResolvedValue(NO_EVENT);
+            const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
             service.serverUpload({}, ['file1']);
+            await Promise.resolve();
             expect(mockFileManager.upload).not.toHaveBeenCalled();
+            expect(mockUi.alertOpen).toHaveBeenCalledWith(expect.stringContaining('"uploadUrl" option is not set'), 'error');
+            consoleError.mockRestore();
         });
 
-        it('should NOT call fileManager.upload if uploadUrl is an empty string', () => {
+        it('should report an error instead of uploading if uploadUrl is an empty string', async () => {
             mockMain.pluginOptions.uploadUrl = '';
+            mockEventManager.triggerEvent.mockResolvedValue(NO_EVENT);
+            const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
             service.serverUpload({}, ['file1']);
+            await Promise.resolve();
             expect(mockFileManager.upload).not.toHaveBeenCalled();
+            expect(mockUi.alertOpen).toHaveBeenCalledWith(expect.stringContaining('"uploadUrl" option is not set'), 'error');
+            consoleError.mockRestore();
         });
 
-        it('should NOT call fileManager.upload if uploadUrl is a number (not a string)', () => {
+        it('should report an error instead of uploading if uploadUrl is a number (not a string)', async () => {
             mockMain.pluginOptions.uploadUrl = 42;
+            mockEventManager.triggerEvent.mockResolvedValue(NO_EVENT);
+            const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
             service.serverUpload({}, ['file1']);
+            await Promise.resolve();
             expect(mockFileManager.upload).not.toHaveBeenCalled();
+            expect(mockUi.alertOpen).toHaveBeenCalledWith(expect.stringContaining('"uploadUrl" option is not set'), 'error');
+            consoleError.mockRestore();
         });
     });
 
@@ -329,7 +344,7 @@ describe('VideoUploadService', () => {
             );
         });
 
-        it('should use info.element as ctag (not cloneNode) when isUpdate=true', async () => {
+        it('should pass a new video tag (not info.element) when isUpdate=true, so create() can swap an edited iframe', async () => {
             const existingElement = { tagName: 'IFRAME', src: '' };
 
             const info = {
@@ -347,8 +362,10 @@ describe('VideoUploadService', () => {
 
             await uploadCallBack({ responseText: JSON.stringify(response) });
 
+            const videoTagMock = mockMain.createVideoTag.mock.results[0].value;
+            expect(videoTagMock.cloneNode).toHaveBeenCalledWith(false);
             expect(mockMain.create).toHaveBeenCalledWith(
-                existingElement, // should use info.element, not cloneNode
+                videoTagMock.cloneNode.mock.results[0].value,
                 'http://cdn.example.com/updated.mp4',
                 '100%',
                 'auto',
@@ -357,11 +374,7 @@ describe('VideoUploadService', () => {
                 { name: 'updated.mp4', size: 512 },
                 true
             );
-            // cloneNode should NOT have been called because isUpdate=true
-            const videoTagMock = mockMain.createVideoTag.mock.results[0]?.value;
-            if (videoTagMock) {
-                expect(videoTagMock.cloneNode).not.toHaveBeenCalled();
-            }
+            expect(mockMain.create.mock.calls[0][0]).not.toBe(existingElement);
         });
     });
 });

@@ -76,6 +76,11 @@ class Link extends PluginModal {
 
 		// modules
 		this.anchor = new ModalAnchorEditor(this.$, modalEl, this.pluginOptions);
+		// download links are managed like `fileUpload` files: info, events and the total `uploadSizeLimit`
+		if (this.anchor.fileManager) {
+			this.__fileManagement = this.anchor.fileManager;
+			this.__fileManagement.kind = Link.key;
+		}
 		this.modal = new Modal(this, this.$, modalEl);
 		this.controller = new Controller(this, this.$, controllerEl, { position: 'bottom', disabled: false });
 

@@ -82,6 +82,7 @@ class FileUpload extends PluginCommand {
 			typeof pluginOptions.acceptedFormats !== 'string' ? '*' : pluginOptions.acceptedFormats.trim() || '*';
 		this.as = pluginOptions.as || 'box';
 		this.insertBehavior = pluginOptions.insertBehavior;
+		/** @type {HTMLInputElement} */
 		this.input = dom.utils.createElement('input', { type: 'file', accept: this.acceptedFormats });
 		if (this.allowMultiple) {
 			this.input.setAttribute('multiple', 'multiple');
@@ -150,6 +151,7 @@ class FileUpload extends PluginCommand {
 	 */
 	action() {
 		this.$.store.set('_preventBlur', true);
+		this.input.value = '';
 		this.input.click();
 	}
 
@@ -264,46 +266,13 @@ class FileUpload extends PluginCommand {
 	async submitFile(fileList) {
 		if (fileList.length === 0) return;
 
-		let fileSize = 0;
-		const files = [];
-		const slngleSizeLimit = this.uploadSingleSizeLimit;
-		for (let i = 0, len = fileList.length, f, s; i < len; i++) {
-			f = fileList[i];
-			s = f.size;
-			if (slngleSizeLimit > 0 && s > slngleSizeLimit) {
-				const err =
-					'[SUNEDITOR.fileUpload.fail] Size of uploadable single file: ' + slngleSizeLimit / 1000 + 'KB';
-				const message = await this.$.eventManager.triggerEvent('onFileUploadError', {
-					error: err,
-					limitSize: slngleSizeLimit,
-					uploadSize: s,
-					file: f,
-				});
+		const files = Array.from(fileList);
+		const withinLimit = await this.fileManager.checkUploadSize(files, {
+			singleSizeLimit: this.uploadSingleSizeLimit,
+			sizeLimit: this.uploadSizeLimit,
+		});
 
-				this.$.ui.alertOpen(message === NO_EVENT ? err : message || err, 'error');
-
-				return false;
-			}
-
-			files.push(f);
-			fileSize += s;
-		}
-
-		const limitSize = this.uploadSizeLimit;
-		const currentSize = this.fileManager.getSize();
-		if (limitSize > 0 && fileSize + currentSize > limitSize) {
-			const err = '[SUNEDITOR.fileUpload.fail] Size of uploadable total files: ' + limitSize / 1000 + 'KB';
-			const message = await this.$.eventManager.triggerEvent('onFileUploadError', {
-				error: err,
-				limitSize,
-				currentSize,
-				uploadSize: fileSize,
-			});
-
-			this.$.ui.alertOpen(message === NO_EVENT ? err : message || err, 'error');
-
-			return false;
-		}
+		if (!withinLimit) return false;
 
 		const fileInfo = {
 			url: this.uploadUrl,
@@ -368,6 +337,15 @@ class FileUpload extends PluginCommand {
 
 		this.$.history.push(false);
 		this.$.component.select(target, FileUpload.key);
+	}
+
+	/**
+	 * @hook Modules.Browser
+	 * @type {SunEditor.Hook.Browser.Insert}
+	 */
+	insertFromBrowser(item) {
+		const file = { name: item.getAttribute('data-name'), size: 0 };
+		this.create(item.getAttribute('data-command'), file, true);
 	}
 
 	/**

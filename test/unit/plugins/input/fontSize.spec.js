@@ -650,6 +650,42 @@ describe('FontSize Plugin', () => {
 			expect(appliedStyle()).toBe('font-size: 1.6em;');
 		});
 
+		it('leaves Enter to toolbarInputChange so an out-of-range value is clamped', () => {
+			const { keyCodeMap } = require('../../../../src/helper');
+			keyCodeMap.isSpace = jest.fn().mockReturnValue(false);
+			const instance = new FontSize(kernel, { sizeUnit: 'px', disableInput: false });
+			instance.$.inline.apply.mockClear();
+			const target = sizeTarget('100');
+			const event = { code: 'Enter', preventDefault: jest.fn() };
+
+			instance.toolbarInputKeyDown({ target, event });
+			expect(event.preventDefault).not.toHaveBeenCalled();
+			expect(instance.$.inline.apply).not.toHaveBeenCalled();
+
+			instance.toolbarInputChange({ target, value: '100', event });
+			expect(appliedStyle()).toBe('font-size: 72px;');
+		});
+
+		it('does not re-apply a live size that is already applied in the session', () => {
+			const instance = new FontSize(kernel, { sizeUnit: 'px', disableInput: false });
+			instance.$.inline.apply.mockClear();
+			const target = sizeTarget('20px');
+			const event = { preventDefault: jest.fn() };
+
+			instance.toolbarInput({ target, value: '24', event });
+			instance.toolbarInput({ target, value: '24p', event });
+			instance.toolbarInput({ target, value: '24px', event });
+			expect(instance.$.inline.apply).toHaveBeenCalledTimes(1);
+
+			// Commit only normalizes the input text
+			instance.toolbarInputChange({ target, value: '24px', event });
+			expect(instance.$.inline.apply).toHaveBeenCalledTimes(1);
+
+			// Syncing the input (commit/active) ends the dedupe, so the next session applies again
+			instance.toolbarInput({ target, value: '24', event });
+			expect(instance.$.inline.apply).toHaveBeenCalledTimes(2);
+		});
+
 		it('typed decimal value is applied as-is', () => {
 			const instance = new FontSize(kernel, { sizeUnit: 'em', disableInput: false });
 			instance.toolbarInputChange({

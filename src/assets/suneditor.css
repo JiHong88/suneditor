@@ -4042,7 +4042,6 @@
 	cursor: pointer;
 	width: 100%;
 	height: auto;
-	border-radius: var(--se-border-radius);
 	outline: 0;
 	margin: 10px 0;
 }
@@ -4057,7 +4056,6 @@
 	position: relative;
 	display: block;
 	width: 100%;
-	border-radius: var(--se-border-radius);
 	outline: 0;
 	height: auto;
 }
@@ -4073,8 +4071,6 @@
 	background-color: transparent;
 	width: 100%;
 	height: 30px;
-	border-bottom-right-radius: var(--se-border-radius);
-	border-bottom-left-radius: var(--se-border-radius);
 	pointer-events: none;
 }
 
@@ -4102,7 +4098,6 @@
 	height: 170px;
 	max-height: 100%;
 	background-color: var(--se-active-light-color);
-	border-radius: var(--se-border-radius);
 }
 .sun-editor .se-browser .se-browser-list.se-preview-list .se-file-item-img > .se-browser-empty-thumbnail > svg {
 	width: 90px;

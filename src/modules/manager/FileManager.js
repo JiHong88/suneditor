@@ -1,4 +1,7 @@
+import { dom, env } from '../../helper';
 import ApiManager from './ApiManager';
+
+const { NO_EVENT } = env;
 
 /**
  * @typedef {Object} FileManagerParams
@@ -151,12 +154,65 @@ class FileManager {
 	}
 
 	/**
+	 * @description Checks files against the single-file and total upload size limits.
+	 * - When a limit is exceeded, fires `onFileUploadError` and shows its message (or the default one) in an alert.
+	 * @param {FileList|File[]} files Files to upload
+	 * @param {Object} limits
+	 * @param {?number} [limits.singleSizeLimit] Maximum size of one file in bytes. `0` or empty: no limit.
+	 * @param {?number} [limits.sizeLimit] Maximum total size in bytes, including `currentSize`. `0` or empty: no limit.
+	 * @param {number} [limits.currentSize] Size of the files already in the editor. Defaults to `getSize()`.
+	 * @returns {Promise<boolean>} `true` if the files are within the limits
+	 * @example
+	 * if (!(await fileManager.checkUploadSize(files, { singleSizeLimit: 1048576, sizeLimit: 10485760 }))) return false;
+	 */
+	async checkUploadSize(files, { singleSizeLimit, sizeLimit, currentSize }) {
+		let fileSize = 0;
+		for (let i = 0, len = files.length, f, s; i < len; i++) {
+			f = files[i];
+			s = f.size;
+			if (singleSizeLimit > 0 && s > singleSizeLimit) {
+				const err =
+					'[SUNEDITOR.fileUpload.fail] Size of uploadable single file: ' + singleSizeLimit / 1000 + 'KB';
+				const message = await this.#$.eventManager.triggerEvent('onFileUploadError', {
+					error: err,
+					limitSize: singleSizeLimit,
+					uploadSize: s,
+					file: f,
+				});
+
+				this.#$.ui.alertOpen(message === NO_EVENT ? err : message || err, 'error');
+				return false;
+			}
+			fileSize += s;
+		}
+
+		if (sizeLimit > 0) {
+			currentSize ??= this.getSize();
+			if (fileSize + currentSize > sizeLimit) {
+				const err = '[SUNEDITOR.fileUpload.fail] Size of uploadable total files: ' + sizeLimit / 1000 + 'KB';
+				const message = await this.#$.eventManager.triggerEvent('onFileUploadError', {
+					error: err,
+					limitSize: sizeLimit,
+					currentSize,
+					uploadSize: fileSize,
+				});
+
+				this.#$.ui.alertOpen(message === NO_EVENT ? err : message || err, 'error');
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
 	 * @internal
 	 * @description Checke the file's information and modify the tag that does not fit the format.
 	 * @param {boolean} loaded Whether the editor is loaded
 	 */
 	_checkInfo(loaded) {
-		const tags = [].slice.call(this.#$.frameContext.get('wysiwyg').querySelectorAll(this.query));
+		const wysiwyg = this.#$.frameContext.get('wysiwyg');
+		const tags = [].slice.call(wysiwyg.querySelectorAll(this.query));
 		const infoList = this.infoList;
 		if (tags.length === infoList.length) {
 			// reset
@@ -164,8 +220,9 @@ class FileManager {
 			for (let i = 0, len = infoList.length, info; i < len; i++) {
 				info = infoList[i];
 				if (
+					!wysiwyg.contains(info.element) ||
 					tags.filter(function (t) {
-						return info.src === t.src && info.index.toString() === GetAttr(t, 'index');
+						return info.src === GetSrc(t) && info.index.toString() === GetAttr(t, 'index');
 					}).length === 0
 				) {
 					infoUpdate = true;
@@ -192,13 +249,18 @@ class FileManager {
 				tag.removeAttribute('data-se-index');
 				this.#setInfo(tag, null);
 			} else {
-				currentTags.push(Number(GetAttr(tag, 'index')));
+				const index = Number(GetAttr(tag, 'index'));
+				currentTags.push(index);
+
+				// content re-rendered (undo/redo)
+				const info = infoList.find((v) => v.index === index);
+				if (!wysiwyg.contains(info.element) && info.src === GetSrc(tag)) info.element = tag;
 			}
 		}
 
 		// editor load
 		if (loaded && this.loadEventName) {
-			this.#$.eventManager.triggerEvent(this.loadEventName, { infoList });
+			this.#$.eventManager.triggerEvent(this.loadEventName, { infoList, pluginName: this.kind });
 			return;
 		}
 
@@ -276,6 +338,60 @@ class FileManager {
 	}
 
 	/**
+	 * @description Deletes the file element of `info` through its component's delete hook, or removes it.
+	 * - A canceled delete keeps the file. A file no longer in the content is left to `_checkInfo`.
+	 * @param {SunEditor.EventParams.FileManagementInfo} info File info
+	 * @returns {Promise<void>}
+	 */
+	async #deleteFile(info) {
+		const el = info.element;
+		if (!el.isConnected) return;
+
+		let owner = this.inst;
+		let target = el;
+		if (typeof owner.componentDestroy !== 'function') {
+			const comp = this.#$.component.get(el);
+			if (comp && el !== comp.target && el.contains(comp.target)) {
+				owner = comp.launcher || this.#$.plugins[comp.pluginName];
+				target = comp.target;
+			}
+		}
+
+		if (typeof owner?.componentDestroy === 'function') {
+			await owner.componentDestroy(target);
+			if (el.isConnected) return;
+		} else {
+			const line = this.#$.format.getLine(el, null);
+			dom.utils.removeItem(el);
+			if (line && dom.check.isZeroWidth(line.textContent)) {
+				this.#$.nodeTransform.removeEmptyNode(line, null, false);
+			}
+			this.#$.history.push(false);
+		}
+		this.#deleteInfo(Number(GetAttr(el, 'index')));
+	}
+
+	/**
+	 * @description Scrolls to the file element of `info` and selects it.
+	 * @param {SunEditor.EventParams.FileManagementInfo} info File info
+	 */
+	#selectFile(info) {
+		const el = info.element;
+		if (!el.isConnected) return;
+
+		el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+		const component = this.#$.component;
+		const comp = component.get(el);
+		if (comp) {
+			component.select(comp.target, comp.pluginName);
+		} else if (typeof this.inst.componentSelect === 'function') {
+			this.inst.componentSelect(el);
+		} else {
+			this.#$.selection.setRange(el, 0, el, el.childNodes.length);
+		}
+	}
+
+	/**
 	 * @description Create info object of file and add it to `infoList`
 	 * @param {HTMLMediaElement} element
 	 * @param {{name: string, size: number}|null} file File information
@@ -286,8 +402,7 @@ class FileManager {
 		let state = '';
 
 		file ||= {
-			name:
-				GetAttr(element, 'file-name') || (typeof element.src === 'string' ? element.src.split('/').pop() : ''),
+			name: GetAttr(element, 'file-name') || (GetSrc(element) || '').split('/').pop(),
 			size: Number(GetAttr(element, 'file-size')) || 0,
 		};
 
@@ -301,7 +416,7 @@ class FileManager {
 			element.setAttribute('data-se-file-size', file.size + '');
 
 			info = {
-				src: element.src,
+				src: GetSrc(element),
 				index: dataIndex,
 				name: file.name,
 				size: file.size,
@@ -328,28 +443,15 @@ class FileManager {
 				this.infoList.push(info);
 			}
 
-			info.src = element.src;
+			info.src = GetSrc(element);
 			info.name = GetAttr(element, 'file-name');
 			info.size = Number(GetAttr(element, 'file-size'));
 		}
 
-		// method bind
+		// methods read `info.element` when called: `_checkInfo` moves it to the live node after a re-render
 		info.element = element;
-
-		info.delete = function (deleteCallback, el) {
-			this.inst.componentDestroy?.(el);
-			deleteCallback(Number(GetAttr(el, 'index')));
-		}.bind(this, this.#deleteInfo.bind(this), element);
-
-		info.select = function (component, el) {
-			el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-			const comp = component.get(el);
-			if (comp) {
-				component.select(comp.target, comp.pluginName);
-			} else {
-				this.inst.componentSelect?.(el);
-			}
-		}.bind(this, this.#$.component, element);
+		info.delete = this.#deleteFile.bind(this, info);
+		info.select = this.#selectFile.bind(this, info);
 
 		const params = {
 			element,
@@ -364,6 +466,14 @@ class FileManager {
 		}
 		this.#$.eventManager.triggerEvent('onFileManagerAction', { ...params, pluginName: this.kind });
 	}
+}
+
+/**
+ * @param {HTMLAnchorElement|HTMLImageElement|HTMLMediaElement|HTMLIFrameElement} element - File element
+ * @returns {string} Resolved source URL
+ */
+function GetSrc(element) {
+	return dom.check.isAnchor(element) ? element.href : element.src;
 }
 
 /**

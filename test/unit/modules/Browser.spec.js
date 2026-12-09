@@ -118,6 +118,19 @@ function getEventHandlers(eventManager) {
     return handlers;
 }
 
+/**
+ * Helper: Simulate a click on a list item through the browser's list click handler.
+ * Returns the clicked item element.
+ */
+function clickItem(eventManager, src = 'test.jpg') {
+    const target = document.createElement('img');
+    target.setAttribute('data-command', src);
+    mockHelper.dom.query.getEventTarget.mockReturnValueOnce(target);
+    mockHelper.dom.query.getCommandTarget.mockReturnValueOnce(target);
+    getEventHandlers(eventManager).clickFile({ target, preventDefault: jest.fn(), stopPropagation: jest.fn() });
+    return target;
+}
+
 describe('Modules - Browser', () => {
     let mockInst;
     let mockEditor;
@@ -397,6 +410,39 @@ describe('Modules - Browser', () => {
             expect(mockEditor.$.ui.opendBrowser).toBe(browser);
         });
 
+        it('should use the picker callback alongside runtime options', () => {
+            const callback = jest.fn();
+            const headers = { Authorization: 'Bearer picker' };
+            browser.open({
+                onSelectfunction: callback,
+                title: 'Choose a file',
+                url: 'https://override.com/files',
+                headers
+            });
+
+            expect(browser.titleArea.textContent).toBe('Choose a file');
+            expect(browser.apiManager.call).toHaveBeenCalledWith(
+                expect.objectContaining({ url: 'https://override.com/files', headers })
+            );
+
+            const target = clickItem(mockEditor.$.eventManager);
+            expect(callback).toHaveBeenCalledWith(target);
+            expect(browser.selectorHandler).not.toHaveBeenCalled();
+        });
+
+        it.each([undefined, {}, { onSelectfunction: null }])(
+            'should drop the previous picker callback when opening with %p',
+            (params) => {
+                const previous = jest.fn();
+                browser.open({ onSelectfunction: previous });
+                browser.open(params);
+
+                const target = clickItem(mockEditor.$.eventManager);
+                expect(previous).not.toHaveBeenCalled();
+                expect(browser.selectorHandler).toHaveBeenCalledWith(target);
+            }
+        );
+
         it('should use title from params if provided', () => {
             browser.open({ title: 'Custom Open Title' });
             expect(browser.titleArea.textContent).toBe('Custom Open Title');
@@ -570,6 +616,21 @@ describe('Modules - Browser', () => {
             expect(() => {
                 browser.close();
             }).not.toThrow();
+        });
+
+        it('should clear the picker callback even when browserInit throws', () => {
+            const callback = jest.fn();
+            browser.open({ onSelectfunction: callback });
+            const error = new Error('browserInit failed');
+            mockInst.browserInit = jest.fn().mockImplementationOnce(() => {
+                throw error;
+            });
+
+            expect(() => browser.close()).toThrow(error);
+
+            const target = clickItem(mockEditor.$.eventManager);
+            expect(callback).not.toHaveBeenCalled();
+            expect(browser.selectorHandler).toHaveBeenCalledWith(target);
         });
 
         it('should reset sideInner to null', () => {
@@ -1984,6 +2045,55 @@ describe('Modules - Browser', () => {
 
             clickFile(e);
             expect(browser.area.style.display).toBe('none');
+            expect(selectorHandler).toHaveBeenCalledWith(target);
+        });
+
+        it('should call the picker callback bound to the host after close, instead of selectorHandler', () => {
+            const calls = [];
+            const callback = jest.fn(function (item) {
+                calls.push({ self: this, item, display: browser.area.style.display, opend: mockEditor.$.ui.opendBrowser });
+            });
+            mockInst.browserInit = jest.fn();
+            browser.open({ onSelectfunction: callback });
+
+            const target = clickItem(mockEditor.$.eventManager);
+
+            expect(callback).toHaveBeenCalledTimes(1);
+            expect(calls[0]).toEqual({ self: mockInst, item: target, display: 'none', opend: null });
+            expect(mockInst.browserInit).toHaveBeenCalled();
+            expect(selectorHandler).not.toHaveBeenCalled();
+        });
+
+        it('should use the picker callback only for the open it was passed to', () => {
+            const callback = jest.fn();
+            browser.open({ onSelectfunction: callback });
+            clickItem(mockEditor.$.eventManager, 'first.jpg');
+
+            browser.open();
+            const second = clickItem(mockEditor.$.eventManager, 'second.jpg');
+
+            expect(callback).toHaveBeenCalledTimes(1);
+            expect(selectorHandler).toHaveBeenCalledTimes(1);
+            expect(selectorHandler).toHaveBeenCalledWith(second);
+        });
+
+        it('should keep a picker callback set by reopening the browser from inside the callback', () => {
+            const next = jest.fn();
+            const first = jest.fn(() => browser.open({ onSelectfunction: next }));
+            browser.open({ onSelectfunction: first });
+
+            const firstTarget = clickItem(mockEditor.$.eventManager, 'first.jpg');
+            expect(browser.area.style.display).toBe('block');
+
+            const secondTarget = clickItem(mockEditor.$.eventManager, 'second.jpg');
+            expect(first).toHaveBeenCalledWith(firstTarget);
+            expect(next).toHaveBeenCalledWith(secondTarget);
+            expect(selectorHandler).not.toHaveBeenCalled();
+        });
+
+        it('should fall back to selectorHandler when the picker callback is not a function', () => {
+            browser.open({ onSelectfunction: /** @type {*} */ ('not-a-function') });
+            const target = clickItem(mockEditor.$.eventManager);
             expect(selectorHandler).toHaveBeenCalledWith(target);
         });
 

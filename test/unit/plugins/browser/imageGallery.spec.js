@@ -42,7 +42,6 @@ describe('Plugins - Browser - ImageGallery', () => {
             expect(imageGallery.title).toBe('Image Gallery');
             expect(imageGallery.icon).toBe('image_gallery');
             expect(imageGallery.browser).toBeDefined();
-            expect(imageGallery.onSelectfunction).toBeNull();
         });
 
         it('should initialize with plugin options', () => {
@@ -56,18 +55,12 @@ describe('Plugins - Browser - ImageGallery', () => {
             expect(gallery).toBeInstanceOf(ImageGallery);
         });
 
-        it('should set default dimensions from image plugin options', () => {
-            expect(imageGallery.width).toBe('100%');
-            expect(imageGallery.height).toBe('');
-        });
-
-        it('should handle auto dimensions', () => {
-            kernel.plugins.image.pluginOptions.defaultWidth = 'auto';
-            kernel.plugins.image.pluginOptions.defaultHeight = 'auto';
+        it('should not resolve insertion size itself (owned by image.insertFromBrowser)', () => {
+            delete kernel.$.plugins.image;
 
             const gallery = new ImageGallery(kernel, {});
-            expect(gallery.width).toBe('');
-            expect(gallery.height).toBe('');
+            expect(gallery).not.toHaveProperty('width');
+            expect(gallery).not.toHaveProperty('height');
         });
     });
 
@@ -76,60 +69,51 @@ describe('Plugins - Browser - ImageGallery', () => {
             it('should open browser without onSelectfunction', () => {
                 imageGallery.open();
 
-                expect(imageGallery.onSelectfunction).toBeUndefined();
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: undefined });
             });
 
             it('should open browser with custom onSelectfunction', () => {
                 const customHandler = jest.fn();
                 imageGallery.open(customHandler);
 
-                expect(imageGallery.onSelectfunction).toBe(customHandler);
-                expect(mockBrowser.open).toHaveBeenCalled();
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
             });
         });
 
         describe('close', () => {
-            it('should close browser and reset onSelectfunction', () => {
-                const customHandler = jest.fn();
-                imageGallery.open(customHandler);
-
-                expect(imageGallery.onSelectfunction).toBe(customHandler);
-
+            it('should delegate closing to Browser', () => {
                 imageGallery.close();
-
-                expect(imageGallery.onSelectfunction).toBeNull();
-                expect(mockBrowser.close).toHaveBeenCalled();
+                expect(mockBrowser.close).toHaveBeenCalledTimes(1);
             });
         });
     });
 
     describe('Item selection handling', () => {
+        let insertFromBrowser;
+        const getSelectorHandler = () => require('../../../../src/modules/contract').Browser.mock.calls[0][2].selectorHandler;
+
+        beforeEach(() => {
+            insertFromBrowser = kernel.$.plugins.image.insertFromBrowser = jest.fn();
+        });
+
         describe('with custom onSelectfunction', () => {
-            it('should call custom handler when item is selected', () => {
+            it('should hand the callback to Browser; selectorHandler only inserts', () => {
                 const customHandler = jest.fn();
-                const mockTarget = {
-                    getAttribute: jest.fn(),
-                    alt: 'Test image'
-                };
+                const mockTarget = { getAttribute: jest.fn(), alt: 'Test image' };
 
                 imageGallery.open(customHandler);
+                expect(mockBrowser.open).toHaveBeenCalledWith({ onSelectfunction: customHandler });
 
-                // Simulate item selection by calling the internal handler
-                // We need to access the private method indirectly
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
+                // Browser calls the callback instead of selectorHandler; selectorHandler itself is the default insertion
+                getSelectorHandler()(mockTarget);
 
-                selectorHandler(mockTarget);
-
-                expect(customHandler).toHaveBeenCalledWith(mockTarget);
-                expect(kernel.plugins.image.modalInit).not.toHaveBeenCalled();
+                expect(customHandler).not.toHaveBeenCalled();
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
             });
         });
 
         describe('without custom onSelectfunction', () => {
-            it('should use default image creation when no custom handler', () => {
+            it('should delegate insertion of the clicked item to image.insertFromBrowser', () => {
                 const mockTarget = {
                     getAttribute: jest.fn((attr) => {
                         if (attr === 'data-name') return 'test-image.jpg';
@@ -140,56 +124,13 @@ describe('Plugins - Browser - ImageGallery', () => {
                 };
 
                 imageGallery.open();
+                getSelectorHandler()(mockTarget);
 
-                // Get the selectorHandler from Browser constructor
-                const browserConstructorCall = require('../../../../src/modules/contract').Browser.mock.calls[0];
-                const browserOptions = browserConstructorCall[2];
-                const selectorHandler = browserOptions.selectorHandler;
-
-                selectorHandler(mockTarget);
-
-                expect(kernel.plugins.image.modalInit).toHaveBeenCalled();
-                expect(kernel.plugins.image.create).toHaveBeenCalledWith(
-                    '/path/to/image.jpg',
-                    null,
-                    '100%',
-                    '',
-                    'none',
-                    { name: 'test-image.jpg', size: 0 },
-                    'Test image',
-                    true
-                );
-            });
-
-            it('should insert an inline image when the image plugin format type is inline', () => {
-                const mockTarget = {
-                    getAttribute: jest.fn((attr) => {
-                        if (attr === 'data-name') return 'test-image.jpg';
-                        if (attr === 'data-command') return '/path/to/image.jpg';
-                        return '';
-                    }),
-                    alt: 'Test image'
-                };
-                kernel.plugins.image.createInline = jest.fn();
-                // modalInit applies `defaultFormatType: 'inline'`
-                kernel.plugins.image.modalInit = jest.fn(() => {
-                    kernel.plugins.image.as = 'inline';
-                });
-
-                imageGallery.open();
-                const browserOptions = require('../../../../src/modules/contract').Browser.mock.calls[0][2];
-                browserOptions.selectorHandler(mockTarget);
-
-                expect(kernel.plugins.image.create).not.toHaveBeenCalled();
-                expect(kernel.plugins.image.createInline).toHaveBeenCalledWith(
-                    '/path/to/image.jpg',
-                    null,
-                    '100%',
-                    '',
-                    { name: 'test-image.jpg', size: 0 },
-                    'Test image',
-                    true
-                );
+                expect(insertFromBrowser).toHaveBeenCalledTimes(1);
+                expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
+                // The gallery no longer builds the image itself
+                expect(kernel.$.plugins.image.modalInit).not.toHaveBeenCalled();
+                expect(kernel.$.plugins.image.create).not.toHaveBeenCalled();
             });
         });
     });
@@ -234,20 +175,8 @@ describe('Plugins - Browser - ImageGallery', () => {
             }).not.toThrow();
         });
 
-        it('should handle missing image plugin gracefully', () => {
-            kernel.plugins.image = {
-                pluginOptions: {
-                    defaultWidth: 'auto',
-                    defaultHeight: 'auto'
-                }
-            };
-
-            expect(() => {
-                new ImageGallery(kernel, {});
-            }).not.toThrow();
-        });
-
-        it('should handle item selection with missing data attributes', () => {
+        it('should pass an item with missing data attributes through unchanged', () => {
+            const insertFromBrowser = (kernel.$.plugins.image.insertFromBrowser = jest.fn());
             const mockTarget = {
                 getAttribute: jest.fn().mockReturnValue(null),
                 alt: 'Test image'
@@ -256,17 +185,12 @@ describe('Plugins - Browser - ImageGallery', () => {
             imageGallery.open();
 
             const { Browser } = require('../../../../src/modules/contract');
-            const browserOptions = Browser.mock.calls[0][2];
-            const selectorHandler = browserOptions.selectorHandler;
+            const selectorHandler = Browser.mock.calls[0][2].selectorHandler;
 
             expect(() => {
                 selectorHandler(mockTarget);
             }).not.toThrow();
-
-            expect(kernel.plugins.image.create).toHaveBeenCalledWith(
-                null, null, '100%', '', 'none',
-                { name: null, size: 0 }, 'Test image', true
-            );
+            expect(insertFromBrowser).toHaveBeenCalledWith(mockTarget);
         });
     });
 });
