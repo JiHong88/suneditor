@@ -14,7 +14,7 @@ feature design and cost decisions. CI uses Node 22 with `npm ci`; use that versi
 | `npm run test:arch` | Real dependency-cruiser accepts valid graphs and rejects invalid graphs | Yes |
 | `npm run check:exports` | Source/CDN/type export sync | Yes |
 | `npm run check:harness` | Local Markdown links/anchors, documented npm scripts, skill name/description and aliases | Yes, including docs-only changes |
-| `npm run test:browser` | Geometry contracts and deterministic performance budgets, Chromium + Firefox | Yes |
+| `npm run test:browser` | Geometry/performance in Chromium + Firefox; initialization focus in all three engines | Yes |
 | `npm run test:perf` | Performance cases only, one worker, both browsers | Included in browser step |
 | `npm run test:e2e` | Existing native editing regressions on the development fixture | Local targeted validation |
 | `npm run test:all` | Jest, architecture guardrail tests and both Playwright configurations | Local comprehensive run |
@@ -63,10 +63,10 @@ The existing `playwright.config.js` uses port 8088 and runs Firefox for `*.firef
 and the shared `security.xss.spec.js` corpus.
 The separate [contract configuration](../playwright.contracts.config.js) serves
 `test/browser/fixture.js` on port 8089, includes the real editor CSS, and runs every contract
-on both browsers. It starts its own server in CI and can reuse a local one.
+on Chromium and Firefox, with initialization focus cases also running in WebKit. It starts its own server in CI and can reuse a local one.
 
 ```bash
-npx --no-install playwright install --with-deps chromium firefox
+npx --no-install playwright install --with-deps chromium firefox webkit
 npm run test:browser -- geometry.spec.js
 npm run test:perf
 npx --no-install playwright show-report

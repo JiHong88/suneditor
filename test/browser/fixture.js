@@ -2,10 +2,9 @@ import suneditor, { plugins } from '../../src/suneditor';
 import '../../src/assets/suneditor.css';
 import '../../src/assets/suneditor-contents.css';
 
-window.createBrowserEditor = ({ withAlign = false, ...options } = {}) =>
+window.createBrowserEditor = ({ withAlign = false, target = document.createElement('textarea'), ...options } = {}) =>
 	new Promise((resolve) => {
-		const target = document.createElement('textarea');
-		document.getElementById('host').appendChild(target);
+		if (!target.isConnected) document.getElementById('host').appendChild(target);
 		const editor = suneditor.create(target, {
 			plugins: withAlign ? [plugins.align] : [],
 			buttonList: withAlign ? [['undo', 'redo', 'align']] : [['undo', 'redo', 'bold']],

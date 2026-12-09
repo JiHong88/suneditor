@@ -79,9 +79,9 @@ jobs:
             - name: Install browsers
               id: browsers
               if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.scope.outputs.browser == 'true' }}
-              run: npx --no-install playwright install --with-deps chromium firefox
+              run: npx --no-install playwright install --with-deps chromium firefox webkit
 
-            - name: Browser contracts (DIV/iframe and LTR/RTL)
+            - name: Browser contracts (geometry and initialization focus)
               id: browser
               if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
               run: npm run test:browser
