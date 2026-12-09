@@ -241,7 +241,7 @@ export function canUseBeforeInput() {
 			'position: fixed; top: 0; left: -9999px; width: 1px; height: 1px; opacity: 0; pointer-events: none;';
 
 		const active = /** @type {?HTMLElement} */ (_d.activeElement);
-		_d.body.appendChild(probe);
+		_d.body.prepend(probe);
 
 		const onInput = () => {
 			seen = true;

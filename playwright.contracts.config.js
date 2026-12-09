@@ -17,6 +17,11 @@ module.exports = defineConfig({
 	projects: [
 		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
 		{ name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+		{
+			name: 'webkit',
+			use: { ...devices['Desktop Safari'] },
+			testMatch: '**/initialization.focus.spec.js',
+		},
 	],
 	webServer: {
 		command: 'npm run dev:browser-tests',
