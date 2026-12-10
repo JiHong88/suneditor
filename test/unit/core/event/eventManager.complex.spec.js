@@ -84,6 +84,57 @@ describe('EventManager Complex Logic', () => {
 			expect(pluginSpy).toHaveBeenCalledWith('onFilePasteAndDrop', expect.objectContaining({ file: mockFile }));
 		});
 
+		it('should handle file paste when the browser exposes the file only as an item', async () => {
+			const mockFile = new File(['content'], 'pasted.png', { type: 'image/png' });
+			const mockClipboardData = {
+				getData: jest.fn().mockReturnValue(''),
+				files: [],
+				items: [
+					{
+						kind: 'file',
+						type: 'image/png',
+						getAsFile: () => mockFile,
+					},
+				],
+			};
+			const mockEvent = {
+				preventDefault: jest.fn(),
+				stopPropagation: jest.fn(),
+			};
+
+			const pluginSpy = jest.spyOn(eventManager, '_callPluginEventAsync').mockResolvedValue(true);
+
+			await eventManager._dataTransferAction('paste', mockEvent, mockClipboardData, mockEditor.$.frameContext);
+
+			expect(pluginSpy).toHaveBeenCalledWith('onFilePasteAndDrop', expect.objectContaining({ file: mockFile }));
+		});
+
+		it('should read pasted files before the async onPaste hook can clear the clipboard data', async () => {
+			const mockFile = new File(['content'], 'pasted.png', { type: 'image/png' });
+			let available = true;
+			const mockClipboardData = {
+				getData: jest.fn().mockReturnValue(''),
+				get files() {
+					return available ? [mockFile] : [];
+				},
+				items: [],
+			};
+			const mockEvent = {
+				preventDefault: jest.fn(),
+				stopPropagation: jest.fn(),
+			};
+
+			const pluginSpy = jest.spyOn(eventManager, '_callPluginEventAsync').mockResolvedValue(true);
+			mockEditor.$.eventManager.triggerEvent.mockImplementation(async () => {
+				available = false;
+				return true;
+			});
+
+			await eventManager._dataTransferAction('paste', mockEvent, mockClipboardData, mockEditor.$.frameContext);
+
+			expect(pluginSpy).toHaveBeenCalledWith('onFilePasteAndDrop', expect.objectContaining({ file: mockFile }));
+		});
+
 		it('should handle autoLinkify on paste', async () => {
 			const content = 'Check this http://example.com link';
 			mockEditor.$.options.set('autoLinkify', true);
