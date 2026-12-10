@@ -176,6 +176,7 @@ class Video extends PluginModal {
 	 * @param {Array<*>} [items] - Items to add.
 	 */
 	static #mergeUnique(target, items) {
+		if (!Array.isArray(items)) return;
 		const keys = new Set(target.map(String));
 		for (const item of items) {
 			const key = String(item);
