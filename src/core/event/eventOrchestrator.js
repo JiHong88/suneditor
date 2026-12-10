@@ -313,6 +313,10 @@ class EventOrchestrator extends KernelInjector {
 		e.preventDefault();
 		e.stopPropagation();
 
+		// Collect the files before an await: Firefox exposes a pasted image only as a
+		// clipboard item, and the transfer may be emptied once the event handler yields.
+		const files = this.#getDataTransferFiles(clipboardData);
+
 		let plainText = clipboardData.getData('text/plain');
 		let cleanData = clipboardData.getData('text/html');
 		const onlyText = !cleanData;
@@ -393,7 +397,6 @@ class EventOrchestrator extends KernelInjector {
 		}
 
 		// files
-		const files = clipboardData.files;
 		if (files.length > 0 && !MSData) {
 			for (let i = 0, len = files.length; i < len; i++) {
 				await this._callPluginEventAsync('onFilePasteAndDrop', { frameContext, event: e, file: files[i] });
@@ -425,6 +428,31 @@ class EventOrchestrator extends KernelInjector {
 			}
 			return false;
 		}
+	}
+
+	/**
+	 * @internal
+	 * @description Collects the files carried by a clipboard or drag data transfer.
+	 * - `files` is preferred, as it carries the same files as the `file` items in the browsers that populate it.
+	 * - Firefox exposes a pasted image only as a `file` item, so fall back to those when `files` is empty.
+	 * @param {DataTransfer} dataTransfer The clipboard data object
+	 * @returns {File[]} The carried files
+	 */
+	#getDataTransferFiles(dataTransfer) {
+		const files = Array.from(dataTransfer.files || []);
+		if (files.length > 0) return files;
+
+		const items = dataTransfer.items;
+		if (!items) return files;
+
+		for (let i = 0, len = items.length; i < len; i++) {
+			const item = items[i];
+			if (item.kind !== 'file') continue;
+			const file = item.getAsFile();
+			if (file) files.push(file);
+		}
+
+		return files;
 	}
 
 	/**
