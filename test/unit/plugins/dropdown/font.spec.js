@@ -53,7 +53,8 @@ jest.mock('../../../../src/helper', () => ({
             changeTxt: jest.fn(),
             getStyle: jest.fn()
         }
-    }
+    },
+    converter: jest.requireActual('../../../../src/helper/converter').default
 }));
 
 describe('Plugins - Dropdown - Font', () => {
@@ -278,6 +279,16 @@ describe('Plugins - Dropdown - Font', () => {
             expect(dom.utils.removeClass).toHaveBeenCalledWith(font.fontList[2], 'active');
         });
 
+        it('should activate a font stack item regardless of quotes and comma spacing', () => {
+            mockTargetText.textContent = 'Times New Roman, serif';
+            font.fontList[2].getAttribute.mockReturnValue('Times New Roman,serif');
+            const { dom } = require('../../../../src/helper');
+
+            font.on(mockTarget);
+
+            expect(dom.utils.addClass).toHaveBeenCalledWith(font.fontList[2], 'active');
+        });
+
         it('should handle font names with spaces', () => {
             mockTargetText.textContent = 'Times New Roman';
             font.fontList[2].getAttribute.mockReturnValue('"Times New Roman"');
@@ -386,6 +397,48 @@ describe('Plugins - Dropdown - Font', () => {
             });
         });
 
+        it('should quote each family of a font stack separately and keep generic families unquoted', async () => {
+            mockTarget.getAttribute.mockReturnValue('Times New Roman, serif');
+            const { dom } = require('../../../../src/helper');
+
+            await font.action(mockTarget);
+
+            expect(dom.utils.createElement).toHaveBeenCalledWith('SPAN', {
+                style: 'font-family: "Times New Roman", serif;'
+            });
+        });
+
+        it('should keep already quoted families in a font stack', async () => {
+            mockTarget.getAttribute.mockReturnValue('"Times New Roman",Georgia,sans-serif');
+            const { dom } = require('../../../../src/helper');
+
+            await font.action(mockTarget);
+
+            expect(dom.utils.createElement).toHaveBeenCalledWith('SPAN', {
+                style: 'font-family: "Times New Roman", Georgia, sans-serif;'
+            });
+        });
+
+        it.each([
+            ['double-quoted name', '"Example, Serif"', '"Example, Serif"'],
+            ['single-quoted name', "'Example, Serif'", '"Example, Serif"'],
+            [
+                'mixed stack',
+                '"Example, Serif", \'Other, Sans\', Times New Roman, serif',
+                '"Example, Serif", "Other, Sans", "Times New Roman", serif'
+            ]
+        ])('should preserve commas within quoted font names and use double quotes (%s)', async (_, value, expected) => {
+            mockTarget.getAttribute.mockReturnValue(value);
+            const { dom } = require('../../../../src/helper');
+
+            await font.action(mockTarget);
+
+            expect(kernel.$.eventManager.triggerEvent).toHaveBeenCalledWith('onFontActionBefore', { value: expected });
+            expect(dom.utils.createElement).toHaveBeenCalledWith('SPAN', {
+                style: 'font-family: ' + expected + ';'
+            });
+        });
+
         it('should not wrap simple font names', async () => {
             mockTarget.getAttribute.mockReturnValue('Arial');
             const { dom } = require('../../../../src/helper');
@@ -432,6 +485,19 @@ describe('Plugins - Dropdown - Font', () => {
 
             expect(items[0]).toMatchObject({ command: 'Arial, sans-serif', title: 'Arial', innerHTML: 'Arial' });
             expect(items[1]).toMatchObject({ command: 'Times New Roman, serif', title: 'Times New Roman', innerHTML: 'Times New Roman' });
+        });
+
+        it.each([
+            ['single-quoted name with a comma', "'Example, Serif', serif", 'Example, Serif', "&apos;Example, Serif&apos;, serif"],
+            ['double-quoted name', '"Times New Roman", serif', 'Times New Roman', '&quot;Times New Roman&quot;, serif']
+        ])('should label quoted font names without quotes and escape them in the menu HTML (%s)', (_, item, label, command) => {
+            kernel.$.menu.initDropdownTarget.mockClear();
+
+            new Font(kernel, { items: [item] });
+
+            const [menuItem] = kernel.$.menu.initDropdownTarget.mock.calls[0][1];
+            expect(menuItem).toMatchObject({ command, title: label, innerHTML: label });
+            expect(menuItem.attrs).toEqual({ 'data-txt': label, style: `font-family:${command};` });
         });
     });
 

@@ -2213,9 +2213,15 @@ class HTML {
 					const cs = this.#frameContext.get('wwComputedStyle')[k]?.replace(_RE_DQUOTE, '');
 					const c = r[3].trim();
 					switch (k) {
-						case 'fontFamily':
-							if (!this.#$.plugins.font || !this.#$.plugins.font.fontArray.includes(c)) continue;
+						case 'fontFamily': {
+							const font = _findFontItem(this.#$.plugins.font?.fontArray, c);
+							if (!font) continue;
+							const quoted = converter.quoteFontFamily(font);
+							if (quoted !== c) {
+								r[0] = r[1] + r[2] + r[3].replace(c, () => quoted.replace(_RE_QUOTE_CHARS, '&quot;'));
+							}
 							break;
+						}
 						case 'fontSize':
 							if (!this.#$.plugins.fontSize) continue;
 							if (!this.#fontSizeUnitRegExp.test(r[0])) {
@@ -2563,6 +2569,20 @@ const _RE_CSS_GLOBAL = /inherit|initial|revert|unset/i;
 const _RE_DQUOTE = /"/g;
 const _RE_CSS_VALUE = /:\s*([^;]+)/;
 const _RE_TRANSPARENT_COLOR = /rgba\(([0-9]+\s*,\s*){3}0\)|windowtext/i;
+const _RE_QUOTE_CHARS = /['"]/g;
+
+/**
+ * @description Finds the `font.items` entry a style's font-family (quotes stripped) stands for, ignoring quotes and comma spacing.
+ * @param {?Array<string>} fontArray - The font plugin's items
+ * @param {string} value - font-family value without quotes
+ * @returns {string} The matching item, or an empty string
+ */
+function _findFontItem(fontArray, value) {
+	if (!fontArray) return '';
+	if (fontArray.includes(value)) return value;
+	const target = converter.normalizeFontFamily(value);
+	return fontArray.find((f) => converter.normalizeFontFamily(f) === target) || '';
+}
 
 // #dupleCheck
 const _RE_CSS_PARTS = /[^;]+;/g;

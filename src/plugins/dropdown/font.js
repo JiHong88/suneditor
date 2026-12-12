@@ -1,5 +1,5 @@
 import { PluginDropdown } from '../../interfaces';
-import { dom } from '../../helper';
+import { dom, converter } from '../../helper';
 
 /**
  * @typedef {Object} FontPluginOptions
@@ -89,11 +89,12 @@ class Font extends PluginDropdown {
 	on(target) {
 		const fontList = this.fontList;
 		const currentFont = target.querySelector('.se-txt').textContent;
+		const normalizedFont = converter.normalizeFontFamily(currentFont);
 
 		if (currentFont !== this.currentFont) {
 			let found = false;
 			for (let i = 0, len = fontList.length; i < len; i++) {
-				if (currentFont === (fontList[i].getAttribute('data-command') || '').replace(/'|"/g, '')) {
+				if (normalizedFont === converter.normalizeFontFamily(fontList[i].getAttribute('data-command') || '')) {
 					dom.utils.addClass(fontList[i], 'active');
 					found = true;
 				} else {
@@ -119,9 +120,7 @@ class Font extends PluginDropdown {
 	async action(target) {
 		let value = target.getAttribute('data-command');
 		if (value) {
-			if (/[\s\d\W]/.test(value) && !/^['"].*['"]$/.test(value)) {
-				value = `"${value}"`;
-			}
+			value = converter.quoteFontFamily(value);
 
 			// before event
 			if ((await this.$.eventManager.triggerEvent('onFontActionBefore', { value })) === false) return;
@@ -142,12 +141,15 @@ class Font extends PluginDropdown {
  */
 function CreateItems(fontList) {
 	return fontList.map((font) => {
-		const text = font.split(',')[0];
+		// label: the first family without its quotes (`"A, B", serif` -> `A, B`)
+		const first = converter.splitFontFamily(font)[0] || font;
+		const text = converter.htmlToEntity(first.replace(/^(['"])(.*)\1$/, '$2'));
+		const value = converter.htmlToEntity(font);
 		return {
-			command: font,
+			command: value,
 			title: text,
 			innerHTML: text,
-			attrs: { 'data-txt': text, style: `font-family:${font};` },
+			attrs: { 'data-txt': text, style: `font-family:${value};` },
 		};
 	});
 }

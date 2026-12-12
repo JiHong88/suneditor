@@ -8,6 +8,15 @@ const _ENTITY_TO_HTML = { '&amp;': '&', '&nbsp;': '\u00A0', '&apos;': "'", '&quo
 const _RE_UPPER_CASE = /[A-Z]/g;
 const _RE_KEBAB_CHAR = /-[a-zA-Z]/g;
 
+// Font related regular expressions and constants
+const _RE_QUOTED_FONT = /^(['"]).*\1$/;
+const _RE_GENERIC_FONT =
+	/^(serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|math|emoji|fangsong|-apple-system)$/i;
+const _RE_FONT_NEEDS_QUOTE = /[\s\d\W]/;
+const _RE_CSS_FUNCTION = /^[a-z-]+\(.*\)$/i;
+const _RE_QUOTE_CHARS = /['"]/g;
+const _RE_COMMA_SPACE = /\s*,\s*/g;
+
 const FONT_VALUES_MAP = {
 	'xx-small': 0.5625,
 	'x-small': 0.625,
@@ -296,6 +305,72 @@ export function toFontUnit(to, size) {
 			// px
 			return pxSize + to;
 	}
+}
+
+/**
+ * @description Splits a font stack into its families, keeping commas inside quoted names and CSS functions (`var(--a, b)`).
+ * @example
+ * converter.splitFontFamily(`'A, B', serif`); // [`'A, B'`, 'serif']
+ * @param {string} value Font family or comma-separated font stack
+ * @returns {Array<string>} Trimmed, non-empty families
+ */
+export function splitFontFamily(value) {
+	const families = [];
+	let start = 0;
+	let quote = '';
+	let depth = 0;
+
+	for (let i = 0; i < value.length; i++) {
+		const ch = value[i];
+		if (quote) {
+			if (ch === quote) quote = '';
+		} else if (ch === '"' || ch === "'") {
+			quote = ch;
+		} else if (ch === '(') {
+			depth++;
+		} else if (ch === ')') {
+			if (depth > 0) depth--;
+		} else if (ch === ',' && depth === 0) {
+			families.push(value.slice(start, i));
+			start = i + 1;
+		}
+	}
+	families.push(value.slice(start));
+
+	return families.map((f) => f.trim()).filter(Boolean);
+}
+
+/**
+ * @description Quotes each family of a font stack that needs it, with double quotes.
+ * - Generic families, CSS functions (`var(--font)`) and names that need no quotes are kept as they are.
+ * - Single-quoted names are re-quoted with double quotes, which serialize as `&quot;` in a `style` attribute.
+ * @example
+ * converter.quoteFontFamily(`Times New Roman, 'A, B', serif`); // `"Times New Roman", "A, B", serif`
+ * @param {string} value Font family or comma-separated font stack
+ * @returns {string}
+ */
+export function quoteFontFamily(value) {
+	return splitFontFamily(value)
+		.map((f) => {
+			const quoted = f.match(_RE_QUOTED_FONT);
+			if (quoted) {
+				const name = f.slice(1, -1);
+				return quoted[1] === "'" && !name.includes('"') ? `"${name}"` : f;
+			}
+			return _RE_GENERIC_FONT.test(f) || _RE_CSS_FUNCTION.test(f) || !_RE_FONT_NEEDS_QUOTE.test(f) ? f : `"${f}"`;
+		})
+		.join(', ');
+}
+
+/**
+ * @description Strips quotes and unifies comma spacing so font stacks can be compared.
+ * @example
+ * converter.normalizeFontFamily(`"Times New Roman",serif`); // 'Times New Roman, serif'
+ * @param {string} value Font family or font stack
+ * @returns {string}
+ */
+export function normalizeFontFamily(value) {
+	return value.replace(_RE_QUOTE_CHARS, '').replace(_RE_COMMA_SPACE, ', ').trim();
 }
 
 /**
@@ -628,6 +703,9 @@ const converter = {
 	camelToKebabCase,
 	kebabToCamelCase,
 	toFontUnit,
+	splitFontFamily,
+	quoteFontFamily,
+	normalizeFontFamily,
 	nodeListToArray,
 	swapKeyValue,
 	createElementWhitelist,

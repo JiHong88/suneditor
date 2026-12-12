@@ -308,6 +308,37 @@ describe('converter helper', () => {
 		});
 	});
 
+	describe('font family', () => {
+		it.each([
+			['Arial', ['Arial']],
+			['Times New Roman,serif', ['Times New Roman', 'serif']],
+			[`'A, B', serif`, [`'A, B'`, 'serif']],
+			[`"A, B" , 'C, D',`, [`"A, B"`, `'C, D'`]],
+			['var(--a, b), serif', ['var(--a, b)', 'serif']],
+		])('splitFontFamily(%s)', (value, expected) => {
+			expect(converter.splitFontFamily(value)).toEqual(expected);
+		});
+
+		it.each([
+			['Arial', 'Arial'],
+			['Times New Roman, serif', '"Times New Roman", serif'],
+			['Font Awesome 5 Free', '"Font Awesome 5 Free"'],
+			['-apple-system,BlinkMacSystemFont,ui-sans-serif', '-apple-system, BlinkMacSystemFont, ui-sans-serif'],
+			[`'A, B', "C D", monospace`, `"A, B", "C D", monospace`],
+			[`'Say "Hi"', serif`, `'Say "Hi"', serif`],
+			['var(--brand, serif), Font 2', 'var(--brand, serif), "Font 2"'],
+		])('quoteFontFamily(%s)', (value, expected) => {
+			expect(converter.quoteFontFamily(value)).toBe(expected);
+		});
+
+		it.each([
+			[`"Times New Roman",serif`, 'Times New Roman, serif'],
+			[` 'A' ,  B `, 'A, B'],
+		])('normalizeFontFamily(%s)', (value, expected) => {
+			expect(converter.normalizeFontFamily(value)).toBe(expected);
+		});
+	});
+
 	describe('toFontUnit', () => {
 		it('should convert font units correctly', () => {
 			// px to other units
