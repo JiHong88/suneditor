@@ -211,9 +211,56 @@ declare class Embed extends PluginModal {
 	/**
 	 * @description Checks if the given URL matches any of the defined URL patterns.
 	 * @param {string} url - The URL to check.
+	 * @param {Array<RegExp>} [patterns] - Patterns to test (default: those of every editor on the page).
 	 * @returns {boolean} `true` if the URL matches a known pattern; otherwise, `false`.
 	 */
-	static #checkContentType(url: string): boolean;
+	static #checkContentType(url: string, patterns?: Array<RegExp>): boolean;
+	/**
+	 * @description Tests a URL from its start: a `g`/`y` pattern's `test()` resumes from `lastIndex`,
+	 * - so checking it repeatedly would alternate between a match and no match.
+	 * - `lastIndex` is reset again after the test, so a service `action` can reuse the pattern (`url.match(pattern)`).
+	 * @param {RegExp} pattern - The pattern (its flags are kept, so a `y` pattern stays anchored).
+	 * @param {string} url - The URL.
+	 * @returns {boolean}
+	 */
+	static #testPattern(pattern: RegExp, url: string): boolean;
+	/**
+	 * @description Checks whether any link in an embed blockquote points to a known service
+	 * - (the first link of a tweet is often a mention or hashtag, not the tweet itself).
+	 * @param {Element} quote - The blockquote.
+	 * @returns {boolean}
+	 */
+	static #hasEmbedLink(quote: Element): boolean;
+	/**
+	 * @description Returns the figure's child that holds the element (itself, or the wrapper a widget script rendered it in).
+	 * @param {HTMLElement} element - The embed element.
+	 * @returns {HTMLElement}
+	 */
+	static #coverChild(element: HTMLElement): HTMLElement;
+	/**
+	 * @param {Element} cover - The embed figure.
+	 * @returns {HTMLElement|undefined} The widget or its placeholder, excluding caption and a script (saved in the figure by older versions).
+	 */
+	static #figureContent(cover: Element): HTMLElement | undefined;
+	/**
+	 * @description Returns the embed element now in a figure as the core selects it: the figure's child
+	 * - (a widget script renders the element in a wrapper: `figure > div > iframe` gives the `div`), so size and transform go to one element.
+	 * @param {HTMLElement} cover - The embed figure.
+	 * @returns {HTMLElement|null}
+	 */
+	static #figureTarget(cover: HTMLElement): HTMLElement | null;
+	/**
+	 * @description Makes a protocol-less URL (`www.x.com/..`, `/www.x.com/..`, `//www.x.com/..`) absolute with `https://`,
+	 * - and removes extra slashes after its protocol (`https:////www.x.com/..`: `defaultUrlProtocol` added to a protocol-relative input).
+	 * @param {string} url - The URL.
+	 * @returns {string}
+	 */
+	static #toAbsoluteUrl(url: string): string;
+	/**
+	 * @param {string} value - A `data-se-origin` value.
+	 * @returns {string} The decoded input (the value itself if it is not encoded validly, e.g. written by other software).
+	 */
+	static #decodeOrigin(value: string): string;
 	/**
 	 * @description Validate a `<script src>` against the configured whitelist for raw embed HTML.
 	 * Inline scripts (no `src`) are always rejected.
@@ -222,7 +269,27 @@ declare class Embed extends PluginModal {
 	 * @returns {boolean}
 	 */
 	static #isAllowedScriptSrc(src: string, whitelist: Array<RegExp | string>): boolean;
-	/** @type {Array<RegExp>} */
+	/**
+	 * @param {Array<RegExp>} items - Patterns.
+	 * @returns {Array<RegExp>} The patterns without empty items and duplicates (compared by string form).
+	 */
+	static #uniquePatterns(items: Array<RegExp>): Array<RegExp>;
+	/**
+	 * @description Adds (`1`) or releases (`-1`) the patterns of one editor in the shared static list,
+	 * - so every live editor on the page keeps recognizing its own services, and a destroyed editor's are dropped.
+	 * @param {Array<RegExp>} patterns - The editor's unique patterns (see `#uniquePatterns`).
+	 * @param {1|-1} delta - Add or release.
+	 */
+	static #retainPatterns(patterns: Array<RegExp>, delta: 1 | -1): void;
+	/** @type {Map<string, {pattern: RegExp, count: number}>} the patterns of the live editors by string form, with how many use each */
+	static #patternRefs: Map<
+		string,
+		{
+			pattern: RegExp;
+			count: number;
+		}
+	>;
+	/** @type {Array<RegExp>} the patterns of every live editor (recognition by the static `component()` and `retainFormat`; input uses `#ownUrlPatterns`) */
 	static #urlPatterns: Array<RegExp>;
 	/**
 	 * @constructor
@@ -264,12 +331,12 @@ declare class Embed extends PluginModal {
 	query: {
 		facebook: {
 			pattern: RegExp;
-			action: (url: any) => string;
+			action: (url: any) => any;
 			tag: string;
 		};
 		twitter: {
 			pattern: RegExp;
-			action: (url: any) => string;
+			action: (url: any) => any;
 			tag: string;
 		};
 		instagram: {
@@ -327,6 +394,11 @@ declare class Embed extends PluginModal {
 	 */
 	submitSRC(src?: string): Promise<boolean>;
 	_caption: HTMLElement;
+	/**
+	 * @internal
+	 * @description Ends the size watches of loading embeds and releases this editor's services from the shared list (called by the plugin manager on destroy).
+	 */
+	_destroy(): void;
 	#private;
 }
 import { PluginModal } from '../../interfaces';

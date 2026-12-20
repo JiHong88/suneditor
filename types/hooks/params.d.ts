@@ -31,6 +31,11 @@ export type Keyboard = {
 	frameContext: SunEditor.FrameContext;
 	event: KeyboardEvent;
 };
+export type ToolbarInput = {
+	target: HTMLInputElement;
+	value: string;
+	event: InputEvent;
+};
 export type ToolbarInputKeyDown = {
 	target: HTMLElement;
 	event: KeyboardEvent;
@@ -38,7 +43,7 @@ export type ToolbarInputKeyDown = {
 export type ToolbarInputChange = {
 	target: HTMLElement;
 	value: string;
-	event: FocusEvent | MouseEvent;
+	event: FocusEvent | MouseEvent | KeyboardEvent;
 };
 export type CopyComponent = {
 	event: ClipboardEvent;

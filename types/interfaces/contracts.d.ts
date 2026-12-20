@@ -75,7 +75,9 @@ export interface ModuleController {
 	controllerClose?(): void;
 }
 /**
- * Browser plugin hook methods interface.
+ * Browser hook methods interface.
+ * - `browserInit`: on the plugin that opens a `Browser` (gallery plugins, `fileBrowser`).
+ * - `insertFromBrowser`: on the plugin that inserts its items (`image`, `video`, `audio`, `fileUpload`).
  * All methods are optional - implement only what you need.
  * @interface
  */
@@ -86,6 +88,14 @@ export interface ModuleBrowser {
 	 * @returns {void}
 	 */
 	browserInit?(): void;
+	/**
+	 * @optional
+	 * Inserts an item picked in a file browser (a gallery plugin or `fileBrowser`).
+	 * @param {HTMLElement} item - Clicked browser item: `data-command` is the URL, `data-name` the file name;
+	 * also `data-thumbnail`, `data-frame` and the item's other `props` as `data-*` attributes.
+	 * @returns {void|Promise<boolean>}
+	 */
+	insertFromBrowser?(item: HTMLElement): void | Promise<boolean>;
 }
 /**
  * ColorPicker plugin hook methods interface.

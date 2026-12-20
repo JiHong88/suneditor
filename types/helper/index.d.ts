@@ -31,6 +31,7 @@ export const env: {
 	GUIDE_EXTERNAL_LIBRARIES_URL: string;
 };
 export const unicode: {
+	zeroWidthSpaceCode: number;
 	zeroWidthSpace: string;
 	zeroWidthRegExp: RegExp;
 	onlyZeroWidthRegExp: RegExp;
@@ -48,6 +49,9 @@ export const converter: {
 	camelToKebabCase: typeof import('./converter').camelToKebabCase;
 	kebabToCamelCase: typeof import('./converter').kebabToCamelCase;
 	toFontUnit: typeof import('./converter').toFontUnit;
+	splitFontFamily: typeof import('./converter').splitFontFamily;
+	quoteFontFamily: typeof import('./converter').quoteFontFamily;
+	normalizeFontFamily: typeof import('./converter').normalizeFontFamily;
 	nodeListToArray: typeof import('./converter').nodeListToArray;
 	swapKeyValue: typeof import('./converter').swapKeyValue;
 	createElementWhitelist: typeof import('./converter').createElementWhitelist;

@@ -6,6 +6,11 @@ import type {} from '../typedef';
  */
 export function escapeStringRegexp(string: string): string;
 /**
++ * @description Unicode code point for `ZERO WIDTH SPACE` (`U+200B`)
++ * @type {number}
++ */
+export const zeroWidthSpaceCode: number;
+/**
  * @description Unicode Character `ZERO WIDTH SPACE` (`\u200B`)
  * @type {string}
  */
@@ -22,6 +27,7 @@ export const zeroWidthRegExp: RegExp;
 export const onlyZeroWidthRegExp: RegExp;
 export default unicode;
 declare namespace unicode {
+	export { zeroWidthSpaceCode };
 	export { zeroWidthSpace };
 	export { zeroWidthRegExp };
 	export { onlyZeroWidthRegExp };

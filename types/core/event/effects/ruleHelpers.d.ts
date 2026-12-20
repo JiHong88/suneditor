@@ -107,3 +107,17 @@ export function getEmptyLineMergeTarget(
  * @returns {?HTMLElement} The element carrying the nested list, or `null`
  */
 export function getNestedListTarget(formatEl: HTMLElement, rangeEl: HTMLElement): HTMLElement | null;
+/**
+ * @description The text style element (`<u>`, `<strong>`, `<span style>`, ...) whose only visible character a collapsed Backspace/Delete deletes, or `null`.
+ * @param {EventPorts} ports - Reducer ports
+ * @param {Range} range - Collapsed range
+ * @param {HTMLElement} formatEl - The caret's `line` element
+ * @param {'front'|'end'} edge - `front` for Backspace, `end` for Delete
+ * @returns {?HTMLElement} The outermost text style element left empty, or `null`
+ */
+export function getEmptiedTextStyle(
+	ports: EventPorts,
+	range: Range,
+	formatEl: HTMLElement,
+	edge: 'front' | 'end',
+): HTMLElement | null;

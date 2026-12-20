@@ -12,11 +12,12 @@ declare class Char {
 	/**
 	 * @description Returns `false` if char count is greater than "frameOptions.get('charCounter_max')" when "html" is added to the current editor.
 	 * @param {Node|string} html Element node or String.
+	 * @param {Node} [replaced] Existing content that will be replaced by `html`.
 	 * @returns {boolean}
 	 * @example
 	 * const canInsert = editor.$.char.check('<strong>new text</strong>');
 	 */
-	check(html: Node | string): boolean;
+	check(html: Node | string, replaced?: Node): boolean;
 	/**
 	 * @description Get the [content]'s number of characters or binary data size. (frameOptions.get('charCounter_type'))
 	 * - If [content] is `undefined`, get the current editor's number of characters or binary data size.

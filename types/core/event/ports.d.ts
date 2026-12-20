@@ -35,6 +35,7 @@ import type {} from '../../typedef';
  * @property {(...args: Parameters<Format['removeBlock']>) => ReturnType<Format['removeBlock']>} removeBlock
  * @property {(...args: Parameters<Format['addLine']>) => ReturnType<Format['addLine']>} addLine
  * @property {(...args: Parameters<Format['addLineAfter']>) => ReturnType<Format['addLineAfter']>} addLineAfter
+ * @property {(...args: Parameters<Format['isTextStyleNode']>) => ReturnType<Format['isTextStyleNode']>} isTextStyleNode
  */
 /**
  * @typedef {Object} ListFormatPorts
@@ -115,6 +116,7 @@ export function makePorts(
 		};
 		addLine: (el: any, nextOrTag: any) => HTMLElement;
 		addLineAfter: (el: any) => HTMLElement;
+		isTextStyleNode: (n: any) => n is HTMLElement;
 	};
 	listFormat: {
 		applyNested: (
@@ -214,6 +216,7 @@ export type FormatPorts = {
 	removeBlock: (...args: Parameters<Format['removeBlock']>) => ReturnType<Format['removeBlock']>;
 	addLine: (...args: Parameters<Format['addLine']>) => ReturnType<Format['addLine']>;
 	addLineAfter: (...args: Parameters<Format['addLineAfter']>) => ReturnType<Format['addLineAfter']>;
+	isTextStyleNode: (...args: Parameters<Format['isTextStyleNode']>) => ReturnType<Format['isTextStyleNode']>;
 };
 export type ListFormatPorts = {
 	applyNested: (...args: Parameters<ListFormat['applyNested']>) => ReturnType<ListFormat['applyNested']>;

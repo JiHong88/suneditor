@@ -3,6 +3,8 @@ declare const _default: {
 	/**  [backspace and delete]  */
 	/** @action delFormatRemoveAndMove */
 	'del.format.removeAndMove': ({ ports }: EffectContext_keydown, { container, formatEl }: any) => void;
+	/** @action delTextStyleRemove */
+	'del.textStyle.remove': ({ ports }: EffectContext_keydown, { el }: any) => void;
 	/** [backspace]  */
 	/** @action backspaceBrLineStrip — extract first line from brLine (PRE) */
 	'backspace.brline.strip': ({ ctx, ports }: EffectContext_keydown, { formatEl }: any) => void;

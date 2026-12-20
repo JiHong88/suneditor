@@ -113,6 +113,32 @@ export function kebabToCamelCase(param: Array<string>): Array<string>;
  */
 export function toFontUnit(to: 'em' | 'rem' | '%' | 'pt' | 'px', size: string): string;
 /**
+ * @description Splits a font stack into its families, keeping commas inside quoted names and CSS functions (`var(--a, b)`).
+ * @example
+ * converter.splitFontFamily(`'A, B', serif`); // [`'A, B'`, 'serif']
+ * @param {string} value Font family or comma-separated font stack
+ * @returns {Array<string>} Trimmed, non-empty families
+ */
+export function splitFontFamily(value: string): Array<string>;
+/**
+ * @description Quotes each family of a font stack that needs it, with double quotes.
+ * - Generic families, CSS functions (`var(--font)`) and names that need no quotes are kept as they are.
+ * - Single-quoted names are re-quoted with double quotes, which serialize as `&quot;` in a `style` attribute.
+ * @example
+ * converter.quoteFontFamily(`Times New Roman, 'A, B', serif`); // `"Times New Roman", "A, B", serif`
+ * @param {string} value Font family or comma-separated font stack
+ * @returns {string}
+ */
+export function quoteFontFamily(value: string): string;
+/**
+ * @description Strips quotes and unifies comma spacing so font stacks can be compared.
+ * @example
+ * converter.normalizeFontFamily(`"Times New Roman",serif`); // 'Times New Roman, serif'
+ * @param {string} value Font family or font stack
+ * @returns {string}
+ */
+export function normalizeFontFamily(value: string): string;
+/**
  * @description Convert the node list to an array. If not, returns an empty array.
  * @param {?SunEditor.NodeCollection} [nodeList]
  * @returns Array
@@ -177,7 +203,8 @@ export function spanToStyleNode(
 	node: Node,
 ): void;
 /**
- * Adds a query string to a URL. If the URL already contains a query string, the new query is appended to the existing one.
+ * Adds a query string to a URL. If the URL already contains a query string, the new query is put before the existing one.
+ * - The `#hash` stays at the end (e.g. a Vimeo `#t=30s` start time).
  * @param {string} url The original URL to which the query string will be added.
  * @param {string} query The query string to be added to the URL.
  * @returns {string} The updated URL with the query string appended.
@@ -219,6 +246,9 @@ declare namespace converter {
 	export { camelToKebabCase };
 	export { kebabToCamelCase };
 	export { toFontUnit };
+	export { splitFontFamily };
+	export { quoteFontFamily };
+	export { normalizeFontFamily };
 	export { nodeListToArray };
 	export { swapKeyValue };
 	export { createElementWhitelist };

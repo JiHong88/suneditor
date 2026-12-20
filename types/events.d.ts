@@ -61,9 +61,9 @@ export type FileManagementInfo = {
 	 */
 	element: HTMLElement;
 	/**
-	 * -  delete function.
+	 * - Deletes the file after its component's delete hook completes; canceled deletions keep the file.
 	 */
-	delete: () => void;
+	delete: () => Promise<void>;
 	/**
 	 * -  select function.
 	 */
@@ -302,7 +302,7 @@ export type EventHandlers = {
  * @property {string} name - name of the file.
  * @property {number} size -  size of the file in bytes.
  * @property {HTMLElement} element -  target element.
- * @property {() => void} delete -  delete function.
+ * @property {() => Promise<void>} delete - Deletes the file after its component's delete hook completes; canceled deletions keep the file.
  * @property {() => void} select -  select function.
  */
 /**
@@ -1056,13 +1056,19 @@ declare function onFileUploadBefore(params: {
 /**
  * @callback
  * @description Fired after files are successfully uploaded and loaded into the editor.
- * Triggered by the `fileUpload` plugin after upload completion.
- * The `infoList` parameter contains an array of `FileManagementInfo` objects for all loaded files.
+ * Triggered by the `fileUpload` plugin, and by the `link` plugin for its download links when `uploadUrl` is set:
+ * once per plugin, told apart by `pluginName`.
+ * The `infoList` parameter contains an array of `FileManagementInfo` objects for all loaded files of that plugin.
  * @param {Object} params
  * @param {SunEditor.Deps} params.$ - Kernel dependencies
  * @param {Array<FileManagementInfo>} params.infoList - info list
+ * @param {string} params.pluginName - plugin name (`fileUpload` or `link`)
  */
-declare function onFileLoad(params: { $: SunEditor.Deps; infoList: Array<FileManagementInfo> }): void;
+declare function onFileLoad(params: {
+	$: SunEditor.Deps;
+	infoList: Array<FileManagementInfo>;
+	pluginName: string;
+}): void;
 /**
  * @callback
  * @description Fired when a file link is created, updated, or deleted in the editor.
@@ -1139,9 +1145,9 @@ declare function onFileDeleteBefore(params: {
 declare function onExportPDFBefore(params: { $: SunEditor.Deps; target: HTMLElement }): PromiseLike<boolean>;
 /**
  * @callback
- * @description Fired when any media element (image, video, audio, file) is created, updated, or deleted.
+ * @description Fired when any media element (image, video, audio, file, download link) is created, updated, or deleted.
  * This is a unified event that triggers for all media types.
- * The `pluginName` parameter indicates which plugin triggered the action (`image`, `video`, `audio`, or `file`).
+ * The `pluginName` parameter indicates which plugin triggered the action (`image`, `video`, `audio`, `fileUpload`, or `link`).
  * @param {Object} params
  * @param {SunEditor.Deps} params.$ - Kernel dependencies
  * @param {FileManagementInfo} params.info - info object

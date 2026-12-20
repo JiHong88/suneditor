@@ -66,6 +66,9 @@ export type BrowserParams = {
 		| Array<any>;
 	/**
 	 * - File server url. Required. Can be overridden in browser.
+	 * - The server returns `{ "result": BrowserFile[] | folders, "nullMessage"?: string }`.
+	 * - `nullMessage`: HTML shown when `result` is empty or missing (also for `searchUrl` and folder URL responses).
+	 * It is inserted as HTML: escape any server data in it.
 	 */
 	url?: string;
 	/**
@@ -97,8 +100,19 @@ export type BrowserParams = {
 	 * ]
 	 * }
 	 * ```
+	 * - The results are shown as-is. A non-array `result` is an empty result.
+	 * - Without `searchInFolder`, the results come from every folder, under the "Search results" item at the top of the folder list.
+	 * A folder clicked during the search is shown whole; the "Search results" item shows the results again.
 	 */
 	searchUrl?: string;
+	/**
+	 * - Whether a `searchUrl` search covers only the selected folder. Optional. Default: `false`.
+	 * - The folder's path is sent as `folder`: `searchUrl?keyword=cat&folder=photos%2F2024`.
+	 * The path is the folder's keys in `result`, joined by `/`. The response format is the same.
+	 * - The folder stays selected, and clicking another folder searches it with the same keyword.
+	 * - Without a selected folder (flat list), `folder` is not sent.
+	 */
+	searchInFolder?: boolean;
 	/**
 	 * - File server search http header. Optional. Can be overridden in browser.
 	 */
@@ -131,7 +145,8 @@ export type BrowserParams = {
 	 */
 	expand?: number;
 	/**
-	 * - Default thumbnail
+	 * - Returns the default thumbnail HTML (inserted as markup, not a URL)
+	 * for non-image items without their own `thumbnail` URL.
 	 */
 	thumbnail?: (item: BrowserFile) => string;
 };
@@ -155,6 +170,9 @@ export type BrowserParams = {
  * @property {string} [className] - Class name of the file browser. Optional. Default: ''.
  * @property {Object<string, *>|Array<*>} [data] - direct data without server calls
  * @property {string} [url] - File server url. Required. Can be overridden in browser.
+ * - The server returns `{ "result": BrowserFile[] | folders, "nullMessage"?: string }`.
+ * - `nullMessage`: HTML shown when `result` is empty or missing (also for `searchUrl` and folder URL responses).
+ *   It is inserted as HTML: escape any server data in it.
  * @property {Object<string, string>} [headers] - File server http header. Required. Can be overridden in browser.
  * @property {(target: Node) => void} selectorHandler - Function that actions when an item is clicked. Required. Can be overridden in browser.
  * @property {boolean} [useSearch] - Whether to use the search function. Optional. Default: `true`.
@@ -172,6 +190,14 @@ export type BrowserParams = {
  *   ]
  * }
  * ```
+ * - The results are shown as-is. A non-array `result` is an empty result.
+ * - Without `searchInFolder`, the results come from every folder, under the "Search results" item at the top of the folder list.
+ *   A folder clicked during the search is shown whole; the "Search results" item shows the results again.
+ * @property {boolean} [searchInFolder] - Whether a `searchUrl` search covers only the selected folder. Optional. Default: `false`.
+ * - The folder's path is sent as `folder`: `searchUrl?keyword=cat&folder=photos%2F2024`.
+ *   The path is the folder's keys in `result`, joined by `/`. The response format is the same.
+ * - The folder stays selected, and clicking another folder searches it with the same keyword.
+ * - Without a selected folder (flat list), `folder` is not sent.
  * @property {Object<string, string>} [searchHeaders] - File server search http header. Optional. Can be overridden in browser.
  * @property {string} [listClass] - Class name of list div. Required. Can be overridden in browser.
  * @property {(item: BrowserFile) => string} [drawItemHandler] - Function that returns HTML string for rendering each file item. Required. Can be overridden in browser.
@@ -183,7 +209,8 @@ export type BrowserParams = {
  * @property {number} [columnSize] - Number of `div.se-file-item-column` to be created.
  * - Optional. Can be overridden in browser. Default: 4.
  * @property {number} [expand=1] - Initial folder expand depth. `1` expands the first level, `Infinity` expands all. Default: `1`.
- * @property {((item: BrowserFile) => string)} [thumbnail] - Default thumbnail
+ * @property {((item: BrowserFile) => string)} [thumbnail] - Returns the default thumbnail HTML (inserted as markup, not a URL)
+ * for non-image items without their own `thumbnail` URL.
  */
 /**
  * @class
@@ -231,6 +258,7 @@ declare class Browser {
 		[x: string]: string;
 	};
 	searchUrl: string;
+	searchInFolder: boolean;
 	searchHeaders: {
 		[x: string]: string;
 	};
@@ -269,10 +297,18 @@ declare class Browser {
 	keyword: string;
 	sideInner: HTMLElement;
 	apiManager: ApiManager;
+	/**
+	 * @description `searchUrl` requests, created on the first server search.
+	 * - Separate from `apiManager`, so a search never aborts a pending list request.
+	 * @type {?ApiManager}
+	 */
+	searchApiManager: ApiManager | null;
 	sideOpenBtn: HTMLButtonElement;
 	/**
 	 * @description Open a file browser plugin
 	 * @param {Object} [params={}]
+	 * @param {?(target: HTMLElement) => *} [params.onSelectfunction] - Picker callback for this open only, called with the
+	 * clicked item instead of `selectorHandler` (bound to the host). Cleared on close.
 	 * @param {string} [params.listClass] - Class name of list div. If not, use `this.listClass`.
 	 * @param {string} [params.title] - File browser window title. If not, use `this.title`.
 	 * @param {string} [params.url] - File server url. If not, use `this.url`.
@@ -280,6 +316,9 @@ declare class Browser {
 	 * @example
 	 * // Open with default settings (configured at construction):
 	 * this.browser.open();
+	 *
+	 * // Open as a picker: the clicked item goes to the callback instead of being inserted
+	 * this.browser.open({ onSelectfunction: (item) => setUrl(item.getAttribute('data-command')) });
 	 *
 	 * // Open with runtime overrides:
 	 * this.browser.open({
@@ -289,6 +328,7 @@ declare class Browser {
 	 * });
 	 */
 	open(params?: {
+		onSelectfunction?: ((target: HTMLElement) => any) | null;
 		listClass?: string;
 		title?: string;
 		url?: string;

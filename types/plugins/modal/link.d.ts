@@ -131,6 +131,7 @@ declare class Link extends PluginModal {
 		};
 	};
 	anchor: ModalAnchorEditor;
+	__fileManagement: import('../../modules/manager').FileManager;
 	modal: Modal;
 	controller: Controller;
 	active(element: HTMLElement | null, target: HTMLElement | null): boolean | void;

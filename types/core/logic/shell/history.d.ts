@@ -28,8 +28,9 @@ export default function History(kernel: SunEditor.Kernel): {
 	 */
 	redo(): void;
 	/**
-	 * @description Overwrites the current state in the history stack with the latest content.
-	 * @param {string} [rootKey] The key of the root frame to overwrite.
+	 * @description Overwrites the current state of a root frame in the history stack with its latest content.
+	 * - The state keeps its selection and its place in the stack (no new undo step, no `onChange`).
+	 * @param {string} [rootKey] The key of the root frame to overwrite (default: the current root).
 	 */
 	overwrite(rootKey?: string): void;
 	/**

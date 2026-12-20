@@ -2,11 +2,13 @@ import type {} from '../../typedef';
 export default Audio_;
 export type AudioPluginOptions = {
 	/**
-	 * - The default width of the `AUDIO` tag.
+	 * - The default width of the `AUDIO` tag. If a number is provided, `"px"` will be appended.
+	 * - If not set, no inline width is written (the contents CSS sizes it).
 	 */
 	defaultWidth?: string;
 	/**
-	 * - The default height of the `AUDIO` tag.
+	 * - The default height of the `AUDIO` tag. If a number is provided, `"px"` will be appended.
+	 * - If not set, no inline height is written (the contents CSS sizes it).
 	 */
 	defaultHeight?: string;
 	/**
@@ -77,8 +79,10 @@ export type AudioPluginOptions = {
 };
 /**
  * @typedef {Object} AudioPluginOptions
- * @property {string} [defaultWidth="300px"] - The default width of the `AUDIO` tag.
- * @property {string} [defaultHeight="150px"] - The default height of the `AUDIO` tag.
+ * @property {string} [defaultWidth] - The default width of the `AUDIO` tag. If a number is provided, `"px"` will be appended.
+ * - If not set, no inline width is written (the contents CSS sizes it).
+ * @property {string} [defaultHeight] - The default height of the `AUDIO` tag. If a number is provided, `"px"` will be appended.
+ * - If not set, no inline height is written (the contents CSS sizes it).
  * @property {boolean} [createFileInput] - Whether to create a file input element.
  * @property {boolean} [createUrlInput] - Whether to create a URL input element.
  * - Defaults to `true`. Always `true` when `createFileInput` is `false`.
@@ -175,6 +179,7 @@ declare class Audio_ extends PluginModal {
 	 * @returns {Promise<boolean>} If return `false`, the file upload will be canceled
 	 */
 	submitFile(fileList: FileList | File[]): Promise<boolean>;
+	insertFromBrowser(item: HTMLElement): void | Promise<boolean>;
 	/**
 	 * @description Create an `audio` component using the provided url.
 	 * @param {string} url File url

@@ -122,7 +122,8 @@ declare class FileUpload extends PluginCommand {
 	acceptedFormats: string;
 	as: string;
 	insertBehavior: SunEditor.ComponentInsertType;
-	input: HTMLElement;
+	/** @type {HTMLInputElement} */
+	input: HTMLInputElement;
 	figure: Figure;
 	fileManager: FileManager;
 	controller: Controller;
@@ -144,6 +145,7 @@ declare class FileUpload extends PluginCommand {
 	 * @param {string} value `link` or `block`
 	 */
 	convertFormat(target: HTMLElement, value: string): void;
+	insertFromBrowser(item: HTMLElement): void | Promise<boolean>;
 	/**
 	 * @description Create file element
 	 * @param {string} url File URL

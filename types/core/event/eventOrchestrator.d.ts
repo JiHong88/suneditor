@@ -48,10 +48,6 @@ declare class EventOrchestrator extends KernelInjector {
 	__inputPlugin: {
 		[x: string]: any;
 	} | null;
-	/** @internal @type {?SunEditor.Event.Info=} */
-	__inputBlurEvent: (SunEditor.Event.Info | null) | undefined;
-	/** @internal @type {?SunEditor.Event.Info=} */
-	__inputKeyEvent: (SunEditor.Event.Info | null) | undefined;
 	/** @type {number|void} */
 	__retainTimer: number | void;
 	/** @type {Document} */
@@ -191,9 +187,21 @@ declare class EventOrchestrator extends KernelInjector {
 	_callPluginEventAsync(name: string, e: SunEditor.EventParams.PluginEvent): Promise<boolean | undefined>;
 	/**
 	 * @internal
-	 * @description Removes input event listeners and resets input-related properties.
+	 * @description Ends the toolbar input session; delegated listeners remain on the toolbar.
 	 */
 	__removeInput(): void;
+	/**
+	 * @internal
+	 * @description Runs a toolbar input hook while preserving its editor selection and input focus.
+	 * @param {'toolbarInput'|'toolbarInputKeyDown'|'toolbarInputChange'} method
+	 * @param {InputEvent|KeyboardEvent|FocusEvent|MouseEvent} event
+	 * @param {boolean} retainFocus
+	 */
+	__runInputPlugin(
+		method: 'toolbarInput' | 'toolbarInputKeyDown' | 'toolbarInputChange',
+		event: InputEvent | KeyboardEvent | FocusEvent | MouseEvent,
+		retainFocus: boolean,
+	): void;
 	/**
 	 * @internal
 	 * @description Focus Event Postprocessing

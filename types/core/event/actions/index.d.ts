@@ -20,6 +20,7 @@ export namespace A {
 	function domUtilsRemoveItem(item: Node): Action;
 	function selectComponentFallback(cmponentInfo: SunEditor.ComponentInfo): Action;
 	function delFormatRemoveAndMove(container: Node, formatEl: Element): Action;
+	function delTextStyleRemove(el: Element): Action;
 	function backspaceFormatMaintain(formatEl: Element): Action;
 	function backspaceBrLineStrip(formatEl: Element): Action;
 	function backspaceComponentSelect(

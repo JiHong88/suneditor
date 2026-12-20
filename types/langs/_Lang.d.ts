@@ -8,6 +8,8 @@ export type _Lang = {
 	alignMiddle: string;
 	alignRight: string;
 	alignTop: string;
+	allFiles: string;
+	allFolders: string;
 	anchor: string;
 	asBlock: string;
 	asInline: string;
@@ -136,6 +138,7 @@ export type _Lang = {
 	mirrorHorizontal: string;
 	mirrorVertical: string;
 	newDocument: string;
+	noResults: string;
 	numberedList: string;
 	outdent: string;
 	pageBreak: string;
@@ -165,6 +168,7 @@ export type _Lang = {
 	row: string;
 	save: string;
 	search: string;
+	searchResults: string;
 	selectAll: string;
 	showBlocks: string;
 	size: string;

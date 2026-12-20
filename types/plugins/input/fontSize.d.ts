@@ -8,7 +8,7 @@ export type FontSizePluginOptions = {
 	 */
 	sizeUnit?: string;
 	/**
-	 * - Determines whether the default size label is displayed in the dropdown menu.
+	 * - Shows the "Default" label instead of the size text on the default size item of the dropdown menu.
 	 */
 	showDefaultSizeLabel?: boolean;
 	/**
@@ -44,7 +44,7 @@ export type FontSizePluginOptions = {
  * @property {string} [sizeUnit='px'] - The unit for the font size.
  * - Accepted values include: `'px'`, `'pt'`, `'em'`, `'rem'`, `'vw'`, `'vh'`, `'%'` or `'text'`.
  * - If `'text'` is used, a text-based font size list is applied.
- * @property {boolean} [showDefaultSizeLabel=true] - Determines whether the default size label is displayed in the dropdown menu.
+ * @property {boolean} [showDefaultSizeLabel=false] - Shows the "Default" label instead of the size text on the default size item of the dropdown menu.
  * @property {boolean} [showIncDecControls] - When `true`, displays increase and decrease buttons for font size adjustments.
  * - Defaults to `false`. Always `false` when `sizeUnit` is `'text'` (ignored).
  * @property {boolean} [disableInput] - When `true`, disables the direct font size input box.
@@ -134,8 +134,6 @@ declare class FontSize extends PluginInput implements PluginCommand, PluginDropd
 	inner: string | boolean;
 	currentSize: string;
 	sizeList: NodeListOf<Element>;
-	hasInputFocus: boolean;
-	isInputActive: boolean;
 	active(element: HTMLElement | null, target: HTMLElement | null): boolean | void;
 	on(target?: HTMLElement): void;
 	action(target?: HTMLElement): void | Promise<void>;

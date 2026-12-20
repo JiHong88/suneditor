@@ -9,7 +9,8 @@ export class PluginBrowser extends Base {
 	/**
 	 * @abstract
 	 * @description Executes the method that is called when a `Browser` module is opened.
-	 * @param {?(target: *) => *} [onSelectfunction] - Method to be executed after selecting an item in the gallery
+	 * @param {?(target: *) => *} [onSelectfunction] - Picker callback, called with the selected item instead of inserting it.
+	 * - Pass it on to `this.browser.open({ onSelectfunction })`; it applies to that open only.
 	 * @returns {void}
 	 */
 	open(onSelectfunction?: ((target: any) => any) | null): void;
@@ -100,6 +101,13 @@ export class PluginDropdownFree extends Base {
  */
 export class PluginField extends Base {}
 export class PluginInput extends Base {
+	/**
+	 * @optional
+	 * @description Applies a live toolbar input value. The toolbar preserves focus and the editor selection.
+	 * @param {SunEditor.HookParams.ToolbarInput} params - Input event information
+	 * @returns {void}
+	 */
+	toolbarInput?(params: SunEditor.HookParams.ToolbarInput): void;
 	/**
 	 * @optional
 	 * @description Executes the event function of toolbar's input tag - `keydown`.

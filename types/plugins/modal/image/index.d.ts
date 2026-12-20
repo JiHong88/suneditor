@@ -84,7 +84,8 @@ export type ImagePluginOptions = {
 	 */
 	keepFormatType?: boolean;
 	/**
-	 * - Whether to enable file uploads for linked images.
+	 * - Whether to enable file uploads in the image link tab.
+	 * - Requires the `link` plugin's `uploadUrl`. Defaults to the `link` plugin's file upload setting.
 	 */
 	linkEnableFileUpload?: boolean;
 	/**
@@ -151,7 +152,8 @@ export type ImageState = {
  * @property {boolean} [useFormatType=true] - Whether to enable format type selection (`block` or `inline`).
  * @property {'block'|'inline'} [defaultFormatType="block"] - The default image format type (`"block"` or `"inline"`).
  * @property {boolean} [keepFormatType=false] - Whether to retain the chosen format type after image insertion.
- * @property {boolean} [linkEnableFileUpload] - Whether to enable file uploads for linked images.
+ * @property {boolean} [linkEnableFileUpload] - Whether to enable file uploads in the image link tab.
+ * - Requires the `link` plugin's `uploadUrl`. Defaults to the `link` plugin's file upload setting.
  * @property {SunEditor.Module.Figure.Controls} [controls] - Figure controls.
  * @property {SunEditor.ComponentInsertType} [insertBehavior] - Component insertion behavior for selection and cursor placement.
  * - [default: `options.get('componentInsertBehavior')`]
@@ -250,6 +252,7 @@ declare class Image_ extends PluginModal {
 	 * @returns {Promise<boolean>} If return `false`, the file upload will be canceled
 	 */
 	submitFile(fileList: FileList | File[]): Promise<boolean>;
+	insertFromBrowser(item: HTMLElement): void | Promise<boolean>;
 	/**
 	 * @description Create an `image` component using the provided url.
 	 * @param {string} url File url

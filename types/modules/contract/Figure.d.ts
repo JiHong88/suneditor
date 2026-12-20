@@ -395,6 +395,8 @@ declare class Figure {
 	_resizeClientX: number;
 	_resizeClientY: number;
 	_resize_direction: string;
+	/** @internal Whether a resize handle is being dragged (from mousedown until it ends or is canceled). */
+	_resizing: boolean;
 	__containerResizingOff: any;
 	__containerResizing: any;
 	__onContainerEvent: any;

@@ -255,6 +255,17 @@ export function createTooltipInner(text: string): string;
  * @param {Document|ShadowRoot} [root=_d] Target document or shadow root
  */
 export function injectStyle(id: string, cssText: string, root?: Document | ShadowRoot): void;
+/**
+ * @internal
+ * @description Classes the editor adds to the content to show UI state (selection, hover, drag),
+ * - never part of the content: history snapshots, serialized HTML and onChange data leave them out, and `html.clean` drops them from input.
+ * - exact names (removed with `classList.remove`).
+ */
+export const TRANSIENT_UI_CLASSES: string[];
+/** @internal */
+export const TRANSIENT_UI_CLASS_RE: RegExp;
+/** @internal */
+export const TRANSIENT_UI_CLASS_SELECTOR: string;
 export default utils;
 declare namespace utils {
 	export { clone };

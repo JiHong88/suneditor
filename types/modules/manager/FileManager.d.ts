@@ -126,6 +126,30 @@ declare class FileManager {
 	 */
 	getSize(): number;
 	/**
+	 * @description Checks files against the single-file and total upload size limits.
+	 * - When a limit is exceeded, fires `onFileUploadError` and shows its message (or the default one) in an alert.
+	 * @param {FileList|File[]} files Files to upload
+	 * @param {Object} limits
+	 * @param {?number} [limits.singleSizeLimit] Maximum size of one file in bytes. `0` or empty: no limit.
+	 * @param {?number} [limits.sizeLimit] Maximum total size in bytes, including `currentSize`. `0` or empty: no limit.
+	 * @param {number} [limits.currentSize] Size of the files already in the editor. Defaults to `getSize()`.
+	 * @returns {Promise<boolean>} `true` if the files are within the limits
+	 * @example
+	 * if (!(await fileManager.checkUploadSize(files, { singleSizeLimit: 1048576, sizeLimit: 10485760 }))) return false;
+	 */
+	checkUploadSize(
+		files: FileList | File[],
+		{
+			singleSizeLimit,
+			sizeLimit,
+			currentSize,
+		}: {
+			singleSizeLimit?: number | null;
+			sizeLimit?: number | null;
+			currentSize?: number;
+		},
+	): Promise<boolean>;
+	/**
 	 * @internal
 	 * @description Checke the file's information and modify the tag that does not fit the format.
 	 * @param {boolean} loaded Whether the editor is loaded

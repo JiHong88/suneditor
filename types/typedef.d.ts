@@ -176,6 +176,7 @@ declare global {
 			}
 			namespace Browser {
 				type Init = import('./interfaces/contracts').ModuleBrowser['browserInit'];
+				type Insert = import('./interfaces/contracts').ModuleBrowser['insertFromBrowser'];
 			}
 			namespace ColorPicker {
 				type Action = import('./interfaces/contracts').ModuleColorPicker['colorPickerAction'];
@@ -198,6 +199,7 @@ declare global {
 			type Paste = import('./hooks/params').Paste;
 			type Mouse = import('./hooks/params').Mouse;
 			type Keyboard = import('./hooks/params').Keyboard;
+			type ToolbarInput = import('./hooks/params').ToolbarInput;
 			type ToolbarInputKeyDown = import('./hooks/params').ToolbarInputKeyDown;
 			type ToolbarInputChange = import('./hooks/params').ToolbarInputChange;
 			type CopyComponent = import('./hooks/params').CopyComponent;

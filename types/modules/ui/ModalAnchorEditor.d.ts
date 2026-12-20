@@ -125,11 +125,12 @@ declare class ModalAnchorEditor {
 	 * this.anchor = new ModalAnchorEditor(this.$, modalEl, this.pluginOptions);
 	 *
 	 * // In an image plugin (non-text anchor with custom options):
-	 * const linkOptions = this.$.plugins.link ? this.$.plugins.link.pluginOptions : {};
+	 * const linkOptions = this.$.plugins.link?.pluginOptions || {};
 	 * this.anchor = new ModalAnchorEditor(this.$, modalEl.html, {
 	 *   ...linkOptions,
 	 *   textToDisplay: false,
 	 *   title: true,
+	 *   enableFileUpload: !!linkOptions.enableFileUpload,
 	 * });
 	 */
 	constructor($: SunEditor.Deps, modalForm: HTMLElement, params: ModalAnchorEditorParams);
@@ -147,7 +148,8 @@ declare class ModalAnchorEditor {
 	};
 	uploadSizeLimit: number;
 	uploadSingleSizeLimit: number;
-	input: HTMLElement;
+	/** @type {HTMLInputElement} */
+	input: HTMLInputElement;
 	fileManager: FileManager;
 	host: string;
 	/** @type {HTMLInputElement} */

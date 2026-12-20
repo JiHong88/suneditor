@@ -134,7 +134,7 @@ export type VideoPluginOptions = {
 	 */
 	urlPatterns?: Array<RegExp>;
 	/**
-	 * - Additional file extensions to be recognized for video uploads.
+	 * - Additional file extensions (e.g. `".m3u8"`) whose `IFRAME` `src` is recognized as a video.
 	 */
 	extensions?: Array<string>;
 	/**
@@ -209,7 +209,7 @@ export type VideoState = {
  * ```
  * @property {Object<string, {pattern: RegExp, action: (url: string) => string, tag: string}>} [embedQuery] - Custom embed service definitions (see `EmbedPluginOptions.embedQuery`).
  * @property {Array<RegExp>} [urlPatterns] - Additional URL patterns for video embedding.
- * @property {Array<string>} [extensions] - Additional file extensions to be recognized for video uploads.
+ * @property {Array<string>} [extensions] - Additional file extensions (e.g. `".m3u8"`) whose `IFRAME` `src` is recognized as a video.
  * @property {SunEditor.Module.Figure.Controls} [controls] - Figure controls.
  * @property {SunEditor.ComponentInsertType} [insertBehavior] - Component insertion behavior for selection and cursor placement.
  * - [default: `options.get('componentInsertBehavior')`]
@@ -242,6 +242,13 @@ declare class Video extends PluginModal {
 	 * @returns {boolean} `true` if the URL matches a known pattern; otherwise, `false`.
 	 */
 	static #checkContentType(url: string): boolean;
+	/**
+	 * @description Appends the items missing from the shared static list (compared by string form),
+	 * - so re-created editors do not grow it.
+	 * @param {Array<*>} target - `Video.#extensions` or `Video.#urlPatterns`.
+	 * @param {Array<*>} [items] - Items to add.
+	 */
+	static #mergeUnique(target: Array<any>, items?: Array<any>): void;
 	static #extensions: string[];
 	static #urlPatterns: RegExp[];
 	/**
@@ -337,15 +344,21 @@ declare class Video extends PluginModal {
 	} | null;
 	/**
 	 * @description Converts a YouTube URL into an embeddable URL.
-	 * - If the URL does not start with `"http"`, it prepends `"https://"`.
-	 * - It also replaces `"watch?v="` with the embed path.
+	 * - Reads the video id from `watch?v=`, `watch/`, `youtu.be/`, `embed/`, `shorts/`, `live/`, `v/` or `e/` (`playlist?list=` -> `videoseries`).
+	 * - Converts the start time to `start=<seconds>` (the only form the embed player reads): `start=`, then the share time `t=`,
+	 * - `time_continue=`, or a legacy `#t=` hash (`42`, `42s`, `1m30s`). Share-only parameters (`si`, `feature`, ...) and the hash are dropped.
+	 * - Keeps the `youtube-nocookie.com` host. A URL without a video id (channel, handle, ...) is kept as the same page,
+	 *   as an absolute `https://` URL.
 	 * @param {string} url - The original YouTube URL.
 	 * @returns {string} The converted YouTube embed URL.
 	 */
 	convertUrlYoutube(url: string): string;
 	/**
 	 * @description Converts a Vimeo URL into an embeddable URL.
-	 * - Removes any trailing slash and extracts the video ID from the URL.
+	 * - The video id follows `video/` (`showcase/<n>/video/<id>`, `album/<n>/video/<id>`), is the first path segment
+	 *   (`vimeo.com/<id>`), otherwise it is the last numeric path segment (`channels/<name>/<id>`).
+	 * - The hash of an unlisted video (`vimeo.com/<id>/<hash>`) becomes `h=<hash>`.
+	 * - A live event (`event/<id>`) or a showcase (`showcase/<id>`) keeps its own embed page: `vimeo.com/<event|showcase>/<id>/embed`.
 	 * @param {string} url - The original Vimeo URL.
 	 * @returns {string} The converted Vimeo embed URL.
 	 */
@@ -405,6 +418,7 @@ declare class Video extends PluginModal {
 	 * @returns {Promise<boolean>} If return `false`, the file upload will be canceled
 	 */
 	submitFile(fileList: FileList | File[]): Promise<boolean>;
+	insertFromBrowser(item: HTMLElement): void | Promise<boolean>;
 	/**
 	 * @description Create a `video` component using the provided url.
 	 * @param {string} url File url
