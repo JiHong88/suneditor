@@ -129,6 +129,11 @@ const CORPUS = [
 	['entity variant: numeric without semicolon', '<a href="javascript&#58alert(1)">x</a>'],
 	['entity variant: hex without semicolon', '<a href="javascript&#x3a//%0aalert(1)">x</a>'],
 	['entity variant: &Tab; split', '<a href="java&Tab;script:alert(1)">x</a>'],
+
+	// --- attribute-name smuggling: data-se-[^\s]+ in the whitelist lets `/` and `=` into the name, but the
+	// HTML tokenizer ends the name at `/`, so the rest becomes a separate (event-handler) attribute
+	['data-se attr name slash onerror', '<img src="x" data-se-a/onerror="void(0)">'],
+	['data-se attr name slash onclick', '<p data-se-x/onclick="void(0)">x</p>'],
 ];
 
 const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href', 'data', 'poster', 'background', 'codebase', 'cite', 'longdesc', 'srcset', 'values', 'to', 'from']);

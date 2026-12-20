@@ -2,7 +2,8 @@ import { dom, converter, markdown, numbers, unicode, clipboard, env } from '../.
 import { TRANSIENT_UI_CLASSES, TRANSIENT_UI_CLASS_RE } from '../../../helper/dom/domUtils';
 
 const { _d } = env;
-const REQUIRED_DATA_ATTRS = 'data-se-[^\\s]+';
+// stop at the characters that end an attribute name: the browser would read the rest as another attribute
+const REQUIRED_DATA_ATTRS = 'data-se-[^\\s"\'>/=]+';
 const V2_MIG_DATA_ATTRS = '|data-index|data-file-size|data-file-name|data-exp|data-font-size';
 const ZWS_RUN_REGEXP = new RegExp(unicode.zeroWidthSpace + '+', 'g');
 
