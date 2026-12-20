@@ -57,13 +57,13 @@ describe('Embed retainFormat - bare allowed iframe', () => {
 		expect(warn.mock.calls.filter(([m]) => String(m).includes('retainFormat.fail'))).toEqual([]);
 	});
 
-	it('encodes a missing origin URL and decodes it once when opening the edit modal', () => {
+	it('shows a missing origin URL as is in the edit modal, without writing it on select', () => {
 		const src = 'https://platform.twitter.com/embed/Tweet.html?value=%25';
 		editor.$.html.set(`<iframe src="${src}"></iframe>`);
 		const iframe = editor.$.frameContext.get('wysiwyg').querySelector('iframe');
 		const embed = editor.$.plugins.embed;
 		embed.componentSelect(iframe);
-		expect(iframe.closest('figure').getAttribute('data-se-origin')).toBe(encodeURIComponent(src));
+		expect(iframe.closest('figure').hasAttribute('data-se-origin')).toBe(false);
 		embed.modalOn(true);
 		expect(embed.embedInput.value).toBe(src);
 	});

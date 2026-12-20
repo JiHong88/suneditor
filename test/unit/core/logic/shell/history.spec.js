@@ -3,6 +3,7 @@
  */
 
 import History from '../../../../../src/core/logic/shell/history';
+import { getNodePath } from '../../../../../src/helper/dom/domQuery';
 
 // Mock the modules that History imports
 jest.mock('../../../../../src/helper/env', () => ({
@@ -1173,6 +1174,200 @@ describe('History', () => {
 			const rootStack = history.getRootStack();
 			const entry = rootStack['main'].value[rootStack['main'].index];
 			expect(entry.content).toBe('<p>overwrite no key</p>');
+		});
+
+		it('should write into the given root stack even when store rootKey is another root', () => {
+			// main: [initial, m1] / second: [second frame, s1] / global stack: [main, main, second, second]
+			env.wysiwygMain.innerHTML = '<p>m1</p>';
+			history.push(false, 'main');
+			env.wysiwygSecond.innerHTML = '<p>s1</p>';
+			history.push(false, 'second');
+			jest.runAllTimers();
+
+			env.storeData.rootKey = 'main';
+			env.wysiwygSecond.innerHTML = '<p>s1 rendered</p>';
+			history.overwrite('second');
+
+			const rootStack = history.getRootStack();
+			expect(rootStack['second'].index).toBe(1);
+			expect(rootStack['second'].value[1].content).toBe('<p>s1 rendered</p>');
+			expect(rootStack['second'].value[1].frame).toBe(env.wysiwygSecond);
+			// the other root is untouched
+			expect(rootStack['main'].index).toBe(1);
+			expect(rootStack['main'].value.map((v) => v.content)).toEqual(['<p>initial</p>', '<p>m1</p>']);
+			expect(rootStack['main'].value[1].frame).toBe(env.wysiwygMain);
+
+			// global stack order is kept: the first undo still steps the "second" root back
+			history.undo();
+			expect(env.wysiwygSecond.innerHTML).toBe('<p>second frame</p>');
+			expect(env.wysiwygMain.innerHTML).toBe('<p>m1</p>');
+			expect(rootStack['main'].index).toBe(1);
+
+			history.undo();
+			expect(env.wysiwygMain.innerHTML).toBe('<p>initial</p>');
+
+			// redo back to the overwritten step restores the overwritten content
+			history.redo();
+			history.redo();
+			expect(env.wysiwygMain.innerHTML).toBe('<p>m1</p>');
+			expect(env.wysiwygSecond.innerHTML).toBe('<p>s1 rendered</p>');
+		});
+
+		it('should keep the original selection (s/e) and frame of the overwritten entry', () => {
+			getNodePath.mockReturnValueOnce([1, 2]).mockReturnValueOnce([3]);
+			env.storeData._range = {
+				startContainer: env.wysiwygMain.firstChild,
+				startOffset: 2,
+				endContainer: env.wysiwygMain.firstChild,
+				endOffset: 4,
+			};
+			env.wysiwygMain.innerHTML = '<p>with range</p>';
+			history.push(false);
+			jest.runAllTimers();
+
+			const rootStack = history.getRootStack();
+			const entry = rootStack['main'].value[rootStack['main'].index];
+			expect(entry.s).toEqual({ path: [1, 2], offset: 2 });
+			expect(entry.e).toEqual({ path: [3], offset: 4 });
+
+			env.storeData._range = null;
+			env.wysiwygMain.innerHTML = '<p>with range rendered</p>';
+			history.overwrite('main');
+
+			const after = rootStack['main'].value[rootStack['main'].index];
+			expect(after).toBe(entry);
+			expect(after.content).toBe('<p>with range rendered</p>');
+			expect(after.s).toEqual({ path: [1, 2], offset: 2 });
+			expect(after.e).toEqual({ path: [3], offset: 4 });
+			expect(after.frame).toBe(env.wysiwygMain);
+		});
+
+		it('should not add an entry nor trigger onChange', () => {
+			env.wysiwygMain.innerHTML = '<p>v1</p>';
+			history.push(false);
+			jest.runAllTimers();
+
+			const rootStack = history.getRootStack();
+			const lengthBefore = rootStack['main'].value.length;
+			const indexBefore = rootStack['main'].index;
+			env.eventManager.triggerEvent.mockClear();
+			env.$.char.display.mockClear();
+
+			env.wysiwygMain.innerHTML = '<p>v1 rendered</p>';
+			history.overwrite('main');
+			jest.runAllTimers();
+
+			expect(rootStack['main'].value.length).toBe(lengthBefore);
+			expect(rootStack['main'].index).toBe(indexBefore);
+			expect(env.eventManager.triggerEvent).not.toHaveBeenCalledWith('onChange', expect.anything());
+			expect(env.$.char.display).not.toHaveBeenCalled();
+
+			// a single undo still goes back to the state before v1
+			history.undo();
+			expect(env.wysiwygMain.innerHTML).toBe('<p>initial</p>');
+		});
+
+		it('should save a pending delayed push as its own entry first and cancel its timer', () => {
+			env.wysiwygMain.innerHTML = '<p>v1</p>';
+			history.push(false);
+			jest.runAllTimers();
+
+			env.wysiwygMain.innerHTML = '<p>v2</p>';
+			history.push(true); // pending delayed push
+
+			history.overwrite('main');
+
+			const rootStack = history.getRootStack();
+			// v1 is not merged with the pending change
+			expect(rootStack['main'].value.map((v) => v.content)).toEqual(['<p>initial</p>', '<p>v1</p>', '<p>v2</p>']);
+			expect(rootStack['main'].index).toBe(2);
+
+			// the delayed timer must not push again later
+			env.wysiwygMain.innerHTML = '<p>later</p>';
+			jest.advanceTimersByTime(1000);
+			expect(rootStack['main'].value.length).toBe(3);
+			expect(rootStack['main'].value[2].content).toBe('<p>v2</p>');
+
+			history.undo();
+			expect(env.wysiwygMain.innerHTML).toBe('<p>v1</p>');
+		});
+
+		it('should be a no-op when the root has no history entry yet', () => {
+			env.eventManager.triggerEvent.mockClear();
+			env.wysiwygMain.innerHTML = '<p>no entry</p>';
+
+			expect(() => history.overwrite('main')).not.toThrow();
+			expect(() => history.overwrite('second')).not.toThrow();
+			expect(() => history.overwrite()).not.toThrow();
+
+			const rootStack = history.getRootStack();
+			expect(rootStack['main']).toEqual({ value: [], index: -1 });
+			expect(rootStack['second']).toEqual({ value: [], index: -1 });
+			expect(rootStack['main'].value[-1]).toBeUndefined();
+			expect(env.eventManager.triggerEvent).not.toHaveBeenCalledWith('onChange', expect.anything());
+
+			// nothing to undo
+			history.undo();
+			expect(env.wysiwygMain.innerHTML).toBe('<p>no entry</p>');
+		});
+
+		it('should not push again after check() flushed a delayed push', () => {
+			env.wysiwygMain.innerHTML = '<p>v1</p>';
+			history.push(false);
+			jest.runAllTimers();
+
+			env.wysiwygMain.innerHTML = '<p>v2</p>';
+			history.push(true);
+			history.check('main', null);
+
+			const rootStack = history.getRootStack();
+			expect(rootStack['main'].value.length).toBe(3);
+
+			env.wysiwygMain.innerHTML = '<p>v2 rendered</p>';
+			history.overwrite('main');
+
+			expect(rootStack['main'].value.length).toBe(3);
+			expect(rootStack['main'].index).toBe(2);
+			expect(rootStack['main'].value[2].content).toBe('<p>v2 rendered</p>');
+		});
+
+		it('should leave a pending delayed push of another root pending', () => {
+			env.wysiwygMain.innerHTML = '<p>m1</p>';
+			history.push(false, 'main');
+			env.wysiwygSecond.innerHTML = '<p>s1</p>';
+			history.push(false, 'second');
+			jest.runAllTimers();
+
+			// "second" has a pending delayed push
+			history.resetDelayTime(1000);
+			env.wysiwygSecond.innerHTML = '<p>s2</p>';
+			history.push(true, 'second');
+
+			env.wysiwygMain.innerHTML = '<p>m1 rendered</p>';
+			history.overwrite('main');
+
+			const rootStack = history.getRootStack();
+			// not flushed by the overwrite of "main"
+			expect(rootStack['second'].value.map((v) => v.content)).toEqual(['<p>second frame</p>', '<p>s1</p>']);
+			expect(rootStack['main'].value[1].content).toBe('<p>m1 rendered</p>');
+
+			// it is still saved by its own timer, as one step
+			jest.runAllTimers();
+			expect(rootStack['second'].value.map((v) => v.content)).toEqual(['<p>second frame</p>', '<p>s1</p>', '<p>s2</p>']);
+		});
+
+		it('should strip drag handle / copy classes from the overwritten content', () => {
+			env.wysiwygMain.innerHTML = '<p>v1</p>';
+			history.push(false);
+			jest.runAllTimers();
+
+			env.wysiwygMain.innerHTML =
+				'<div class="se-component se-dragging se-copy"><figure class="se-drag-over"><iframe></iframe></figure></div>';
+			history.overwrite('main');
+
+			const rootStack = history.getRootStack();
+			const content = rootStack['main'].value[rootStack['main'].index].content;
+			expect(content).toBe('<div class="se-component"><figure class=""><iframe></iframe></figure></div>');
 		});
 	});
 

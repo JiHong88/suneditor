@@ -1602,10 +1602,15 @@ describe('Viewer', () => {
 			});
 
 			it('should remove script tags from head when scripts are disallowed', () => {
+				env.options.set('_disallowedExtraTag', 'script|style|meta|link');
+				const v = new Viewer(env.kernel);
 				env.frameContext.set('isCodeView', true);
-				env.mockCodeArea.value = '<!DOCTYPE html><html><head><script>alert("xss")</script></head><body><p>Hi</p></body></html>';
-				viewer.codeView(false);
-				// html.clean should have been called with body content
+				env.mockCodeArea.value =
+					'<!DOCTYPE html><html><head><script src="https://example.com/x.js"></script><script>alert("xss")</script><link rel="stylesheet" href="test.css"></head><body><p>Hi</p></body></html>';
+				v.codeView(false);
+				// _wd is the test document
+				expect(document.head.querySelector('script')).toBeNull();
+				expect(document.head.querySelector('link[href="test.css"]')).not.toBeNull();
 				expect(env.html.clean).toHaveBeenCalled();
 			});
 
@@ -1638,16 +1643,14 @@ describe('Viewer', () => {
 				// Should add auto height style since there's no <style> element but height is auto
 			});
 
-			it('should skip script removal when script tag is in disallowedExtraTag', () => {
-				// When 'script' is in the disallowed list, the regex test('script') returns true,
-				// so the !test('script') branch is false -> script removal is skipped
-				env.options.set('_disallowedExtraTag', 'script');
-				// Re-create viewer to pick up the new disallowed tag
+			it('should keep head scripts when scripts are allowed', () => {
+				env.options.set('_disallowedExtraTag', 'style|meta');
 				const v = new Viewer(env.kernel);
 				env.frameContext.set('isCodeView', true);
 				env.mockCodeArea.value = '<!DOCTYPE html><html><head><script>var x = 1;</script></head><body><p>Content</p></body></html>';
 				v.codeView(false);
-				// script removal is skipped because 'script' matches the disallowed pattern
+				expect(document.head.querySelector('script')?.textContent).toBe('var x = 1;');
+				document.head.innerHTML = '';
 			});
 		});
 

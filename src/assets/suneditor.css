@@ -3119,8 +3119,8 @@
 }
 
 .sun-editor-editable[contenteditable='true']
-	.se-component
-	figure.se-figure-selected:not(.se-figure-over-selected)::after {
+	.se-component.se-component-selected
+	> figure.se-figure-selected:not(.se-figure-over-selected)::after {
 	pointer-events: none;
 }
 

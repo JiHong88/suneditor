@@ -32,6 +32,8 @@ class Component {
 	#bindClose_mousedown = null;
 	/** @type {?number} Pending selection listener setup. */
 	#selectionTimer = null;
+	/** Counts `select()` calls, so a call can tell that its `componentSelect` hook selected another element. */
+	#selectCount = 0;
 
 	/**
 	 * @constructor
@@ -345,6 +347,7 @@ class Component {
 	 * @param {boolean} [options.isInput=false] Whether the target is an input component (table).
 	 */
 	select(element, pluginName, { isInput = false } = {}) {
+		const selectId = ++this.#selectCount;
 		const info = this.get(element);
 		if (
 			!info ||
@@ -377,6 +380,8 @@ class Component {
 
 		let isNonFigureComponent;
 		if (typeof plugin.componentSelect === 'function') isNonFigureComponent = plugin.componentSelect(element);
+		// the hook selected another element itself (plugin.componentSelect)
+		if (selectId !== this.#selectCount) return;
 
 		const isBreakComponent = dom.utils.hasClass(info.target, 'se-component-line-break');
 		if (isBreakComponent || (!isNonFigureComponent && !dom.utils.hasClass(info.container, 'se-inline-component')))

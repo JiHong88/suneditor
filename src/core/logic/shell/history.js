@@ -1,15 +1,7 @@
 import { _w, _d } from '../../../helper/env';
 import { getNodeFromPath, getNodePath } from '../../../helper/dom/domQuery';
+import { TRANSIENT_UI_CLASSES, TRANSIENT_UI_CLASS_RE, TRANSIENT_UI_CLASS_SELECTOR } from '../../../helper/dom/domUtils';
 import { numbers } from '../../../helper';
-
-const TRANSIENT_UI_CLASSES = [
-	'se-component-selected',
-	'se-figure-over-selected',
-	'se-block-hover',
-	'se-pre-code-focus',
-];
-const TRANSIENT_UI_CLASS_RE = new RegExp(TRANSIENT_UI_CLASSES.join('|'));
-const TRANSIENT_UI_CLASS_SELECTOR = '.' + TRANSIENT_UI_CLASSES.join(', .');
 
 /**
  * @description Strips transient UI-state classes (selection/hover markers) from a snapshot's HTML.
@@ -48,6 +40,8 @@ export default function History(kernel) {
 	let delayTime = $.options.get('historyStackDelayTime');
 	const maxStackSize = $.options.get('historyStackSize');
 	let pushDelay = null;
+	/** @type {?{rootKey: *, save: () => void}} The save a pending delayed push will make (with its own root and range). */
+	let pendingPush = null;
 	let stackIndex, stack, rootStack, rootInitContents;
 	let waiting = false;
 	let waitingTime = null;
@@ -57,13 +51,14 @@ export default function History(kernel) {
 	 * @param {SunEditor.FrameContext} fc The frame context.
 	 * @param {number} index The current history index.
 	 * @param {boolean} isSetFocus Whether to apply tag effects if editor has focus.
+	 * @param {string} [data] The content just stacked (already cleaned).
 	 */
-	function change(fc, index, isSetFocus) {
+	function change(fc, index, isSetFocus, data) {
 		if (isSetFocus && store.get('hasFocus')) kernel._eventOrchestrator.applyTagEffect();
 		$.history.resetButtons(fc.get('key'), index);
 
 		// user event
-		eventManager.triggerEvent('onChange', { frameContext: fc, data: fc.get('wysiwyg').innerHTML });
+		eventManager.triggerEvent('onChange', { frameContext: fc, data: data ?? fc.get('wysiwyg').innerHTML });
 		if (context.get('toolbar_main').style.display === 'block') $.toolbar._showBalloon();
 		else if (store.mode.isSubBalloon && context.get('toolbar_sub_main').style.display === 'block')
 			$.subToolbar._showBalloon();
@@ -273,7 +268,7 @@ export default function History(kernel) {
 		}
 
 		$.char.display();
-		change(fc, root.index, false);
+		change(fc, root.index, false, current);
 	}
 
 	return {
@@ -297,6 +292,7 @@ export default function History(kernel) {
 
 			if (!time || pushDelay) {
 				_w.clearTimeout(pushDelay);
+				pendingPush = null;
 				if (!time) {
 					pushStack(rootKey, range);
 					return;
@@ -304,9 +300,11 @@ export default function History(kernel) {
 			}
 
 			// Debounced history save — coalesces rapid edits into a single snapshot (cleared on next push or immediate save)
+			pendingPush = { rootKey, save: () => pushStack(rootKey, range) };
 			pushDelay = _w.setTimeout(() => {
 				_w.clearTimeout(pushDelay);
 				pushDelay = null;
+				pendingPush = null;
 				pushStack(rootKey, range);
 			}, time);
 		},
@@ -320,6 +318,7 @@ export default function History(kernel) {
 			if (pushDelay) {
 				_w.clearTimeout(pushDelay);
 				pushDelay = null;
+				pendingPush = null;
 				pushStack(rootKey, range);
 			}
 		},
@@ -343,16 +342,25 @@ export default function History(kernel) {
 		},
 
 		/**
-		 * @description Overwrites the current state in the history stack with the latest content.
-		 * @param {string} [rootKey] The key of the root frame to overwrite.
+		 * @description Overwrites the current state of a root frame in the history stack with its latest content.
+		 * - The state keeps its selection and its place in the stack (no new undo step, no `onChange`).
+		 * @param {string} [rootKey] The key of the root frame to overwrite (default: the current root).
 		 */
 		overwrite(rootKey) {
-			setStack(
-				cleanSnapshot(frameRoots.get(rootKey || store.get('rootKey')).get('wysiwyg').innerHTML),
-				null,
-				store.get('rootKey'),
-				0,
-			);
+			rootKey ||= store.get('rootKey');
+
+			// a pending delayed push of this root holds a later change: save it first, so it is not merged into the current state
+			if (pendingPush?.rootKey === rootKey) {
+				const { save } = pendingPush;
+				_w.clearTimeout(pushDelay);
+				pushDelay = pendingPush = null;
+				save();
+			}
+
+			const root = rootStack[rootKey];
+			const item = root?.value[root.index];
+			if (!item) return;
+			item.content = cleanSnapshot(frameRoots.get(rootKey).get('wysiwyg').innerHTML);
 		},
 
 		/**
@@ -466,6 +474,7 @@ export default function History(kernel) {
 		 */
 		_destroy() {
 			if (pushDelay) _w.clearTimeout(pushDelay);
+			pendingPush = null;
 			if (waitingTime) _w.clearTimeout(waitingTime);
 			stackIndex = stack = rootStack = rootInitContents = null;
 		},

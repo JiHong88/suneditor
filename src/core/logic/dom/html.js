@@ -1,4 +1,5 @@
 import { dom, converter, markdown, numbers, unicode, clipboard, env } from '../../../helper';
+import { TRANSIENT_UI_CLASSES, TRANSIENT_UI_CLASS_RE } from '../../../helper/dom/domUtils';
 
 const { _d } = env;
 const REQUIRED_DATA_ATTRS = 'data-se-[^\\s]+';
@@ -1555,6 +1556,16 @@ class HTML {
 		const codeSize = comp ? 0 : this.#store.get('codeIndentSize') * 1;
 		const indentSize = codeSize > 0 ? new Array(codeSize + 1).join(' ') : '';
 
+		/** @param {HTMLElement} node @param {boolean} [startTagOnly] */
+		const markup = (node, startTagOnly) => {
+			const cls = node.getAttribute?.('class');
+			if (!cls || !TRANSIENT_UI_CLASS_RE.test(cls)) return node.outerHTML;
+			const clean = /** @type {HTMLElement} */ (node.cloneNode(!startTagOnly));
+			clean.classList.remove(...TRANSIENT_UI_CLASSES);
+			if (!clean.getAttribute('class')) clean.removeAttribute('class');
+			return clean.outerHTML;
+		};
+
 		(function recursionFunc(element, indent, inBrLine) {
 			const children = element?.childNodes;
 			if (!children) return;
@@ -1590,7 +1601,7 @@ class HTML {
 					returnHTML +=
 						(!inBrLine && /^HR$/i.test(node.nodeName) ? brChar : '') +
 						elementIndent +
-						/** @type {HTMLElement} */ (node).outerHTML +
+						markup(/** @type {HTMLElement} */ (node)) +
 						br;
 					continue;
 				}
@@ -1604,7 +1615,7 @@ class HTML {
 					returnHTML +=
 						(lineBR || (elementRegTest ? '' : br)) +
 						tagIndent +
-						/** @type {HTMLElement} */ (node).outerHTML.match(wRegExp('<' + tag + '[^>]*>', 'i'))[0] +
+						markup(/** @type {HTMLElement} */ (node), true).match(wRegExp('<' + tag + '[^>]*>', 'i'))[0] +
 						br;
 					recursionFunc(node, indent + indentSize + '', nodeBrLine);
 					returnHTML +=
@@ -2406,6 +2417,8 @@ class HTML {
 		if (v) {
 			for (let i = 0, len = v.length, a; i < len; i++) {
 				a = _isSafeAttribute(v[i].trim(), attrFilter, this.#allowedURLProtocols) ? v[i] : '';
+				// UI state saved by an older version (a selected figure turns its hover cover off)
+				if (TRANSIENT_UI_CLASS_RE.test(a) && !(a = _stripTransientClasses(a))) continue;
 				t += (_RE_LEADING_SPACE.test(a) ? '' : ' ') + a;
 			}
 		}
@@ -2555,6 +2568,7 @@ const _RE_STYLE_ATTR_RAW = /\sstyle\s*=\s*(?:"[^"]*"|'[^']*')/i;
 const _RE_ANY_ATTR = /\s[^\s"'>/=]+\s*=\s*(?:"[^"]*"|'[^']*')/g;
 const _RE_SE_COMPONENT = /class\s*=\s*("|')(?:[^"']*\s)?se-component(?=[\s"'])/i;
 const _RE_LEADING_SPACE = /^\s/;
+const _RE_CLASS_ATTR = /^(\s*class\s*=\s*)("|')([^"']*)\2\s*$/i;
 
 // #cleanStyle
 const _RE_TAG_ATTRS = /<[^\s]+\s(.+)/;
@@ -2687,6 +2701,18 @@ function _isSafeAttribute(attr, strict = true, allowedProtocols) {
  */
 function GetRegList(str, str2) {
 	return !str ? '^' : str === '*' ? '[a-z-]+' : !str2 ? str : str + '|' + str2;
+}
+
+/**
+ * @description Removes the transient UI classes (`TRANSIENT_UI_CLASSES`) from a `class` attribute string.
+ * @param {string} attr Attribute string (e.g. ` class="se-component se-component-selected"`)
+ * @returns {string} The attribute without them, or `''` when no class is left
+ */
+function _stripTransientClasses(attr) {
+	const m = attr.match(_RE_CLASS_ATTR);
+	if (!m) return attr;
+	const kept = m[3].split(/\s+/).filter((c) => c && !TRANSIENT_UI_CLASSES.includes(c));
+	return kept.length ? m[1] + m[2] + kept.join(' ') + m[2] : '';
 }
 
 export default HTML;

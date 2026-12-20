@@ -439,6 +439,105 @@ describe('Component', () => {
 
 	});
 
+	describe('select re-entry from componentSelect', () => {
+		let first;
+		let other;
+		let infoMap;
+		let lineBreaker;
+
+		const makeBlock = () => {
+			const container = document.createElement('div');
+			container.className = 'se-component';
+			const target = document.createElement('iframe');
+			container.appendChild(target);
+			document.body.appendChild(container);
+			return { target, container, pluginName: 'test', isFile: false };
+		};
+
+		beforeEach(() => {
+			jest.useFakeTimers();
+			const { _DragHandle } = require('../../../../../src/modules/ui');
+			_DragHandle.get.mockReturnValue(null);
+			first = makeBlock();
+			other = makeBlock();
+			infoMap = new Map([
+				[first.target, first],
+				[other.target, other]
+			]);
+			jest.spyOn(component, 'get').mockImplementation((el) => infoMap.get(el) || null);
+			lineBreaker = jest.spyOn(component, '_setComponentLineBreaker').mockImplementation(() => {});
+			mockEditor.store.set('hasFocus', true);
+		});
+
+		afterEach(() => {
+			component._destroy();
+			first.container.remove();
+			other.container.remove();
+			jest.clearAllTimers();
+			jest.useRealTimers();
+			jest.restoreAllMocks();
+		});
+
+		it('keeps the nested selection when the hook selects another element', () => {
+			const hook = jest.fn((el) => {
+				if (el === first.target) component.select(other.target, 'test', { isInput: true });
+				return false;
+			});
+			mockEditor.$.plugins.test = { componentSelect: hook };
+
+			component.select(first.target, 'test', { isInput: true });
+
+			expect(hook).toHaveBeenCalledTimes(2);
+			expect(hook).toHaveBeenNthCalledWith(2, other.target);
+			expect(component.currentTarget).toBe(other.target);
+			expect(component.currentInfo).toBe(other);
+			expect(component.currentPluginName).toBe('test');
+			expect(component.isSelected).toBe(true);
+			// line breaker applied only for the nested (live) element, never for the stale outer one
+			expect(lineBreaker).toHaveBeenCalledTimes(1);
+			expect(lineBreaker).toHaveBeenCalledWith(other.container);
+			expect(jest.getTimerCount()).toBe(1);
+
+			jest.runAllTimers();
+			expect(other.container.classList.contains('se-component-selected')).toBe(true);
+			expect(first.container.classList.contains('se-component-selected')).toBe(false);
+			// one deferred listener setup (2 global + 2 not-file events), not two
+			expect(mockEditor.$.eventManager.addGlobalEvent).toHaveBeenCalledTimes(4);
+		});
+
+		it('applies the usual state when the hook does not re-select', () => {
+			const hook = jest.fn(() => false);
+			mockEditor.$.plugins.test = { componentSelect: hook };
+
+			component.select(first.target, 'test', { isInput: true });
+
+			expect(hook).toHaveBeenCalledTimes(1);
+			expect(component.currentTarget).toBe(first.target);
+			expect(component.currentInfo).toBe(first);
+			expect(component.currentPlugin).toBe(mockEditor.$.plugins.test);
+			expect(component.currentPluginName).toBe('test');
+			expect(lineBreaker).toHaveBeenCalledTimes(1);
+			expect(lineBreaker).toHaveBeenCalledWith(first.container);
+
+			jest.runAllTimers();
+			expect(first.container.classList.contains('se-component-selected')).toBe(true);
+			expect(mockEditor.$.eventManager.addGlobalEvent).toHaveBeenCalledTimes(4);
+		});
+
+		it('sequential selects (not nested) each apply their own state', () => {
+			mockEditor.$.plugins.test = { componentSelect: () => false };
+
+			component.select(first.target, 'test', { isInput: true });
+			component.select(other.target, 'test', { isInput: true });
+
+			expect(component.currentTarget).toBe(other.target);
+			expect(lineBreaker).toHaveBeenCalledTimes(2);
+			jest.runAllTimers();
+			expect(other.container.classList.contains('se-component-selected')).toBe(true);
+			expect(first.container.classList.contains('se-component-selected')).toBe(false);
+		});
+	});
+
 	describe('_destroy method', () => {
 		it('is defined and accessible', () => {
 			expect(typeof component._destroy).toBe('function');

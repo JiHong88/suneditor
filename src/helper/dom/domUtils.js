@@ -650,6 +650,36 @@ export function injectStyle(id, cssText, root = _d) {
 	styles.set(id, style);
 }
 
+/**
+ * @internal
+ * @description Classes the editor adds to the content to show UI state (selection, hover, drag),
+ * - never part of the content: history snapshots, serialized HTML and onChange data leave them out, and `html.clean` drops them from input.
+ * - exact names (removed with `classList.remove`).
+ */
+export const TRANSIENT_UI_CLASSES = [
+	'se-component-selected',
+	// a figure hover cover off.
+	'se-figure-selected',
+	'se-figure-over-selected',
+	// table cell selection
+	'se-selected-table-cell',
+	'se-selected-cell-focus',
+	'se-selected-cell-focus-t',
+	'se-selected-cell-focus-b',
+	'se-selected-cell-focus-l',
+	'se-selected-cell-focus-r',
+	'se-block-hover',
+	'se-pre-code-focus',
+	// component drag handle hover / drag and copy flash (an overwrite can run while they are shown)
+	'se-drag-over',
+	'se-dragging',
+	'se-copy',
+];
+/** @internal */
+export const TRANSIENT_UI_CLASS_RE = new RegExp(TRANSIENT_UI_CLASSES.join('|'));
+/** @internal */
+export const TRANSIENT_UI_CLASS_SELECTOR = '.' + TRANSIENT_UI_CLASSES.join(', .');
+
 const utils = {
 	clone,
 	createElement,

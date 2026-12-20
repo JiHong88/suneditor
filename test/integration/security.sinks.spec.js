@@ -148,7 +148,9 @@ describe('Security advisories: Embed raw HTML is appended without sanitizing', (
 		);
 		const figure = wysiwyg.querySelector('.se-embed-container figure');
 		expect(figure.querySelector(':scope > blockquote a[href="https://twitter.com/x/status/1"]')).not.toBeNull();
-		expect(figure.querySelector('script[src="https://platform.twitter.com/widgets.js"]')).not.toBeNull();
+		// the whitelisted script loads outside the content (never saved with it)
+		expect(figure.querySelector('script')).toBeNull();
+		expect(wysiwyg.ownerDocument.querySelector('html > script[src="https://platform.twitter.com/widgets.js"]')).not.toBeNull();
 	});
 });
 

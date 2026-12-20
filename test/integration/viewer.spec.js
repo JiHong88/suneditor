@@ -4,6 +4,7 @@
  */
 
 import { markdown } from '../../src/helper';
+import { image } from '../../src/plugins';
 
 import { createTestEditor, waitForEditorReady, destroyTestEditor } from '../__mocks__/editorIntegration';
 
@@ -136,6 +137,43 @@ describe('Viewer Integration Tests', () => {
 			editor.$.viewer.codeView(false);
 			const wysiwygFrame = editor.$.frameContext.get('wysiwygFrame');
 			expect(wysiwygFrame.style.display).toBe('block');
+		});
+
+		describe('a selected component', () => {
+			let compEditor;
+			const IMG = '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" style="width:100px;height:100px">';
+
+			beforeEach(async () => {
+				compEditor = createTestEditor({ plugins: { image }, buttonList: [['image', 'codeView']] });
+				await waitForEditorReady(compEditor);
+				compEditor.$.html.set(`<p>a</p><div class="se-component se-image-container __se__float-none"><figure>${IMG}</figure></div><p>b</p>`);
+				compEditor.$.component.select(compEditor.$.frameContext.get('wysiwyg').querySelector('img'), 'image');
+				await new Promise((r) => setTimeout(r, 0));
+			});
+
+			afterEach(() => destroyTestEditor(compEditor));
+
+			const container = () => compEditor.$.frameContext.get('wysiwyg').querySelector('.se-component');
+
+			it('leaves its selection class out of the code and the content after a code view round trip', async () => {
+				expect(container().classList.contains('se-component-selected')).toBe(true);
+
+				compEditor.$.viewer.codeView(true);
+				expect(compEditor.$.viewer._getCodeView()).not.toMatch(/se-component-selected/);
+				compEditor.$.viewer.codeView(false);
+				await new Promise((r) => setTimeout(r, 0));
+
+				expect(container().classList.contains('se-component-selected')).toBe(false);
+				// the stale class made hover selection skip the component
+				compEditor.$.component.hoverSelect(compEditor.$.frameContext.get('wysiwyg').querySelector('img'));
+				expect(compEditor.$.component.isSelected).toBe(true);
+			});
+
+			it('leaves its selection class out of getContents while it stays selected', () => {
+				expect(compEditor.$.html.get()).not.toMatch(/se-component-selected/);
+				expect(compEditor.$.html.get()).toMatch(/class="se-component se-image-container __se__float-none"/);
+				expect(container().classList.contains('se-component-selected')).toBe(true);
+			});
 		});
 	});
 

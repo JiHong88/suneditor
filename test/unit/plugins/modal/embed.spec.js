@@ -52,10 +52,13 @@ Object.assign(mockModal, {
 });
 
 Object.assign(mockFigure, {
-	CreateContainer: jest.fn().mockReturnValue({
-		container: { nodeType: 1, style: {}, appendChild: jest.fn() },
+	CreateContainer: jest.fn().mockImplementation((element) => ({
+		container: {
+			nodeType: 1, style: {}, appendChild: jest.fn(),
+			outerHTML: `<div class="se-component se-embed-container"><figure>${element.outerHTML}</figure></div>`,
+		},
 		cover: { nodeType: 1, setAttribute: jest.fn(), appendChild: jest.fn() },
-	}),
+	})),
 	GetContainer: jest.fn().mockReturnValue({
 		container: { nodeType: 1, style: {} },
 		cover: { nodeType: 1 },
@@ -139,6 +142,8 @@ describe('Embed Plugin', () => {
 
 	beforeEach(() => {
 		kernel = createMockEditor();
+		// Raw code is parsed again after cleaning, so the mock must preserve the figure.
+		kernel.$.html.clean.mockImplementation((html) => html);
 		embed = new Embed(kernel, { canResize: true });
 		// Mock DOM elements that would be created by CreateHTML_modal
 		// Use Object.assign to preserve references set in constructor
@@ -201,19 +206,36 @@ describe('Embed Plugin', () => {
 		});
 
         it('should detect twitter blockquote', () => {
-             // Blockquote with twitter link
+             // Blockquote in an embed figure; the tweet link is not the first link (a mention is)
+             const mention = { nodeName: 'A', href: 'https://twitter.com/user' };
              const mockChild = { nodeName: 'A', href: 'https://twitter.com/user/status/123' };
              const mockBlockquote = {
                 nodeName: 'BLOCKQUOTE',
                 className: 'twitter-tweet',
-                children: [mockChild],
+                children: [mention, mockChild],
+                parentElement: { nodeName: 'FIGURE' },
                 getAttribute: jest.fn(),
-                querySelector: jest.fn().mockReturnValue(mockChild)
+                closest: jest.fn((sel) => (sel === '.se-embed-container' ? {} : null)),
+                querySelector: jest.fn().mockReturnValue(mention),
+                querySelectorAll: jest.fn().mockReturnValue([mention, mockChild]),
             };
 
-            // Embed.component checks for blockquote with link containing valid URL
             const result = Embed.component(mockBlockquote);
             expect(result).toBe(mockBlockquote);
+        });
+
+        it('should not detect a plain blockquote (outside an embed container) with a service link', () => {
+             const link = { nodeName: 'A', href: 'https://www.facebook.com/somepage' };
+             const mockBlockquote = {
+                nodeName: 'BLOCKQUOTE',
+                children: [link],
+                getAttribute: jest.fn(),
+                closest: jest.fn().mockReturnValue(null),
+                querySelector: jest.fn().mockReturnValue(link),
+                querySelectorAll: jest.fn().mockReturnValue([link]),
+            };
+
+            expect(Embed.component(mockBlockquote)).toBeNull();
         });
 
 		it('should detect DIV with iframe child (lines 70-72)', () => {
@@ -325,8 +347,13 @@ describe('Embed Plugin', () => {
 		});
 
 		it('should accept linkedin URLs via component', () => {
-			const iframe = createIframe('https://www.linkedin.com/posts/user_123');
+			const iframe = createIframe('https://www.linkedin.com/embed/feed/update/urn:li:activity:123');
 			expect(Embed.component(iframe)).toBe(iframe);
+		});
+
+		it('should reject linkedin URLs without a post id via component', () => {
+			const iframe = createIframe('https://www.linkedin.com/in/user_123/');
+			expect(Embed.component(iframe)).toBeNull();
 		});
 
 		it('should accept pinterest URLs via component', () => {
@@ -385,10 +412,11 @@ describe('Embed Plugin', () => {
 		});
 
 		it('should process linkedin URL', () => {
-			const url = 'https://www.linkedin.com/posts/user_123';
+			const url = 'https://www.linkedin.com/posts/user_topic-activity-123-AbCd';
 			const result = embed.findProcessUrl(url);
 			expect(result).toBeTruthy();
 			expect(result.tag).toBe('iframe');
+			expect(result.url).toBe('https://www.linkedin.com/embed/feed/update/urn:li:activity:123');
 		});
 
 		it('should process pinterest URL', () => {
@@ -537,8 +565,12 @@ describe('Embed Plugin', () => {
 				expect(embed.$.component.insert).toHaveBeenCalled();
 			});
 
+			it('should reject blockquote embed code without a service link', async () => {
+				expect(await embed.submitSRC('<blockquote class="twitter-tweet">content</blockquote>')).toBe(false);
+			});
+
 			it('should process blockquote embed code', async () => {
-				const blockquoteCode = '<blockquote class="twitter-tweet">content</blockquote>';
+				const blockquoteCode = '<blockquote class="twitter-tweet"><p>content</p><a href="https://twitter.com/jack/status/20">date</a></blockquote>';
 				const result = await embed.submitSRC(blockquoteCode);
 				expect(result).toBe(true);
 			});
@@ -581,15 +613,16 @@ describe('Embed Plugin', () => {
 					const scriptedEmbed = new Embed(kernel, { scriptSrcWhitelist: [/^https:\/\/platform\.twitter\.com\//] });
 					scriptedEmbed.$.eventManager.triggerEvent = approveHandler();
 
+					dom.utils.createElement.mockReturnValueOnce(document.createElement('script'));
 					await scriptedEmbed.submitSRC(
-						'<blockquote class="twitter-tweet">content</blockquote><script src="https://platform.twitter.com/widgets.js"></script>',
+						'<blockquote class="twitter-tweet"><p>content</p><a href="https://twitter.com/jack/status/20">date</a></blockquote><script src="https://platform.twitter.com/widgets.js"></script>',
 					);
 					expect(scriptCreations()).toHaveLength(1);
 					expect(scriptCreations()[0][1].src).toBe('https://platform.twitter.com/widgets.js');
 
 					dom.utils.createElement.mockClear();
 					await scriptedEmbed.submitSRC(
-						'<blockquote class="twitter-tweet">content</blockquote><script src="http://127.0.0.1:8000/poc.js"></script>',
+						'<blockquote class="twitter-tweet"><p>content</p><a href="https://twitter.com/jack/status/20">date</a></blockquote><script src="http://127.0.0.1:8000/poc.js"></script>',
 					);
 					expect(scriptCreations()).toHaveLength(0);
 				});
@@ -653,6 +686,18 @@ describe('Embed Plugin', () => {
 				embed.componentSelect(iframe);
 				expect(embed.figure.open).toHaveBeenCalledWith(iframe, expect.any(Object));
 			});
+
+			it.each([{ canResize: false }, { showHeightInput: false }, { percentageOnlySize: true }])(
+				'should keep resize handles hidden after modalInit (%o)',
+				(options) => {
+					const e = new Embed(kernel, options);
+					e.modalInit();
+
+					const iframe = { nodeName: 'IFRAME', src: 'https://www.youtube.com/embed/test', style: {} };
+					e.componentSelect(iframe);
+					expect(e.figure.open).toHaveBeenCalledWith(iframe, expect.objectContaining({ nonResizing: true }));
+				},
+			);
 		});
 
 		describe('destroy', () => {
@@ -1106,7 +1151,7 @@ describe('Embed Plugin', () => {
 			expect(embed.figure.open.mock.calls.length).toBe(figureOpenBefore);
 		});
 
-		it('should set data-se-origin when cover does not have it and src matches (line 481-486)', () => {
+		it('should not write data-se-origin on select, but show the matching src as the edit input', () => {
 			const mockCover = {
 				nodeType: 1,
 				setAttribute: jest.fn(),
@@ -1133,7 +1178,10 @@ describe('Embed Plugin', () => {
 			};
 
 			embed.componentSelect(mockElement);
-			expect(mockCover.setAttribute).toHaveBeenCalledWith('data-se-origin', encodeURIComponent('https://www.facebook.com/user/posts/123'));
+			expect(mockCover.setAttribute).not.toHaveBeenCalled();
+
+			embed.modalOn(true);
+			expect(embed.embedInput.value).toBe('https://www.facebook.com/user/posts/123');
 		});
 
 		it('should handle resizing disabled path (line 497)', () => {
@@ -1198,6 +1246,33 @@ describe('Embed Plugin', () => {
 			expect(percentEmbed.inputX.disabled).toBe(true);
 			expect(percentEmbed.inputY.disabled).toBe(true);
 			expect(percentEmbed.proportion.disabled).toBe(true);
+		});
+
+		it.each([
+			['50%', '50'],
+			['640px', ''],
+			['auto', ''],
+		])('should show only the number of a percentage width in the 1-100 input when percentageOnlySize is true (%s -> "%s")', (dw, expected) => {
+			const percentEmbed = new Embed(createMockEditor(), { canResize: true, percentageOnlySize: true });
+			const figureInstance = percentEmbed.figure;
+			figureInstance.open = jest.fn().mockReturnValue({
+				cover: { nodeType: 1, setAttribute: jest.fn(), getAttribute: jest.fn().mockReturnValue('o') },
+				container: { nodeType: 1, style: {} },
+				caption: null,
+				align: 'none',
+				w: dw,
+				h: 'auto',
+				ratio: { w: 0, h: 0 },
+			});
+			figureInstance.getSize = jest.fn().mockReturnValue({ w: dw, h: 'auto', dw, dh: 'auto' });
+			figureInstance.isVertical = false;
+
+			// the dom mock returns one shared object for every input; use separate ones here
+			percentEmbed.inputX = { value: 'stale', disabled: false };
+			percentEmbed.inputY = { value: '', disabled: false };
+			percentEmbed.componentSelect({ nodeName: 'IFRAME', src: 'https://example.com/embed', style: {} });
+
+			expect(percentEmbed.inputX.value).toBe(expected);
 		});
 	});
 
@@ -1484,7 +1559,7 @@ describe('Embed Plugin', () => {
 
 		it('should handle scriptTag in children (lines 591-596, 627-658)', async () => {
 			// Create a blockquote with an accompanying script tag
-			const blockquoteWithScript = '<blockquote class="twitter-tweet">content</blockquote><script src="https://platform.twitter.com/widgets.js" async></script>';
+			const blockquoteWithScript = '<blockquote class="twitter-tweet"><p>content</p><a href="https://twitter.com/jack/status/20">date</a></blockquote><script src="https://platform.twitter.com/widgets.js" async></script>';
 
 			embed.modal.isUpdate = false;
 			embed.$.eventManager.triggerEvent = jest.fn().mockResolvedValue(true);

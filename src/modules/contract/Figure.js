@@ -212,6 +212,8 @@ class Figure {
 		this._resizeClientX = 0;
 		this._resizeClientY = 0;
 		this._resize_direction = '';
+		/** @internal Whether a resize handle is being dragged (from mousedown until it ends or is canceled). */
+		this._resizing = false;
 		this.__containerResizingOff = this.#ContainerResizingOff.bind(this);
 		this.__containerResizing = this.#ContainerResizing.bind(this);
 		this.__onContainerEvent = null;
@@ -1466,12 +1468,23 @@ class Figure {
 	 * @description Removes the resize event listeners.
 	 */
 	#offResizeEvent() {
+		this._resizing = false;
 		this.#$.component.__removeDragEvent();
 		this.#removeGlobalEvents();
 
 		this._displayResizeHandles(true);
 		this.#$.ui.offCurrentController();
 		this.#$.ui.disableBackWrapper();
+	}
+
+	/**
+	 * @description A script can replace the element during a resize drag (e.g. an embed widget rendering):
+	 * - continues with the component element now in the same figure, so the size and the selection go to it.
+	 */
+	#refreshDetachedTarget() {
+		if (this._element?.isConnected || !this._cover?.isConnected) return;
+		const target = this.#$.component.get(this._cover)?.target;
+		if (target) this.#setFigureInfo(Figure.GetContainer(target));
 	}
 
 	/**
@@ -1534,6 +1547,7 @@ class Figure {
 
 		const eventTarget = dom.query.getEventTarget(e);
 		const direction = (inst._resize_direction = eventTarget.classList[0]);
+		inst._resizing = true;
 		inst._resizeClientX = e.clientX;
 		inst._resizeClientY = e.clientY;
 		this.#$.frameContext.get('_figure').main.style.float = /l/.test(direction)
@@ -1623,6 +1637,7 @@ class Figure {
 	 */
 	#ContainerResizingOff() {
 		this.#offResizeEvent();
+		this.#refreshDetachedTarget();
 
 		// set size
 		let w = this.isVertical ? this.#resize_h : this.#resize_w;
@@ -1663,6 +1678,7 @@ class Figure {
 	#ContainerResizingESC(e) {
 		if (!keyCodeMap.isEsc(e.code)) return;
 		this.#offResizeEvent();
+		this.#refreshDetachedTarget();
 		this.#$.component.select(this._element, this.kind);
 	}
 

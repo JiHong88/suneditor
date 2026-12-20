@@ -26,26 +26,31 @@ class Char {
 	/**
 	 * @description Returns `false` if char count is greater than "frameOptions.get('charCounter_max')" when "html" is added to the current editor.
 	 * @param {Node|string} html Element node or String.
+	 * @param {Node} [replaced] Existing content that will be replaced by `html`.
 	 * @returns {boolean}
 	 * @example
 	 * const canInsert = editor.$.char.check('<strong>new text</strong>');
 	 */
-	check(html) {
+	check(html, replaced) {
 		const maxCharCount = this.#frameOptions.get('charCounter_max');
 		if (maxCharCount) {
-			const length = this.getLength(
-				typeof html === 'string'
-					? html
-					: this.#frameOptions.get('charCounter_type') === 'byte-html' && html.nodeType === 1
-						? /** @type {HTMLElement} */ (html).outerHTML
-						: html.textContent,
-			);
+			const length = this.#contentLength(html) - (replaced ? this.#contentLength(replaced) : 0);
 			if (length > 0 && length + this.getLength() > maxCharCount) {
 				CounterBlink(this.#frameContext.get('charWrapper'));
 				return false;
 			}
 		}
 		return true;
+	}
+
+	/** @param {Node|string} content */
+	#contentLength(content) {
+		if (typeof content === 'string') return this.getLength(content);
+		return this.getLength(
+			this.#frameOptions.get('charCounter_type') === 'byte-html' && content.nodeType === 1
+				? /** @type {HTMLElement} */ (content).outerHTML
+				: content.textContent,
+		);
 	}
 
 	/**

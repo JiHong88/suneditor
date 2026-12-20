@@ -772,7 +772,7 @@ const options1 = {
 	// iframe_attributes: 'abc',
 	// defaultLine: 'p',
 	// __defaultFormatLine: 'H[1-6]|LI|TH|TD|DETAILS',
-	retainStyleMode: 'none', // repeat, always, none
+	retainStyleMode: 'repeat', // repeat, always, none
 	toolbar_sticky: 0,
 	lineAttrReset: 'id',
 	wordCounter: true,
@@ -818,7 +818,7 @@ const options1 = {
 	// 	image: ['c+73', 'I'],
 	// 	list: ['c+76', 'L'],
 	// },
-	// theme: 'dark',
+	theme: 'dark',
 	height: 'auto',
 	math: {
 		// katex: {
@@ -1125,8 +1125,8 @@ const options1 = {
 		apiUrl: 'http://localhost:3000/editor/download-pdf',
 	},
 	fontSize: {
-		// showIncDecControls: true
-		disableInput: true,
+		showIncDecControls: true,
+		// disableInput: true,
 		// sizeUnit: 'text',
 		showDefaultSizeLabel: true,
 	},
@@ -1793,7 +1793,7 @@ const options1 = {
 	// maxHeight: 400,
 	subToolbar: {
 		buttonList: [['bold', 'italic', 'underline']],
-		mode: 'balloon-always',
+		// mode: 'balloon-always',
 		width: 'auto',
 	},
 	layout: {
