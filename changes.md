@@ -43,6 +43,7 @@
 - Fixed warnings pointing to the obsolete `layouts` / `templates` options (`layout`, `template`)
 - Fixed a multi-character `triggerChar` leaving the trigger and query text in the content (`slashCommand`)
 - Fixed `limitSize` ignored for API results when `useCachingFieldData` is `false` (`autocomplete`)
+- Fixed pasted images not being inserted in Firefox when the clipboard exposes the file only as an item (#1741, `eventOrchestrator`)
 
 ### change
 
