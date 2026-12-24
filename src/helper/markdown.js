@@ -774,19 +774,22 @@ function parseInline(text) {
 	// 4-1. Hard line breaks: '\' or two or more spaces before a newline
 	text = text.replace(/(?:\\| {2,})\n/g, () => hold('<br>'));
 
-	// 5. Images: ![alt](src "title") or ![alt](src)
+	// 5. Images: ![alt](src "title") or ![alt](src); src may hold balanced '(...)' pairs
 	// The text may hold balanced '[...]' pairs; an unbalanced '[' starts a later link instead ('[a [b](u)').
 	text = text.replace(
-		/!\[([^[\]]*(?:\[[^[\]]*\][^[\]]*)*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g,
+		/!\[([^[\]]*(?:\[[^[\]]*\][^[\]]*)*)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"([^"]*)")?\)/g,
 		(_, alt, src, title) => {
 			return hold(title ? `<img src="${src}" alt="${alt}" title="${title}">` : `<img src="${src}" alt="${alt}">`);
 		},
 	);
 
-	// 5-1. Links: [text](url "title") or [text](url)
-	text = text.replace(/\[((?:[^[\]]|\[[^[\]]*\])+)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)/g, (_, t, url, title) => {
-		return hold(title ? `<a href="${url}" title="${title}">${t}</a>` : `<a href="${url}">${t}</a>`);
-	});
+	// 5-1. Links: [text](url "title") or [text](url); url may hold balanced '(...)' pairs
+	text = text.replace(
+		/\[((?:[^[\]]|\[[^[\]]*\])+)\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"([^"]*)")?\)/g,
+		(_, t, url, title) => {
+			return hold(title ? `<a href="${url}" title="${title}">${t}</a>` : `<a href="${url}">${t}</a>`);
+		},
+	);
 
 	// 6. GFM autolink: bare URLs (tag attributes are already held)
 	text = text.replace(/(?<![="'\w/])(https?:\/\/[^\s<>\])"]+)/g, (_, url) => hold(`<a href="${url}">${url}</a>`));
