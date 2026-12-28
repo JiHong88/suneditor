@@ -43,6 +43,7 @@
 - Fixed warnings pointing to the obsolete `layouts` / `templates` options (`layout`, `template`)
 - Fixed a multi-character `triggerChar` leaving the trigger and query text in the content (`slashCommand`)
 - Fixed `limitSize` ignored for API results when `useCachingFieldData` is `false` (`autocomplete`)
+- Fixed mistranslated Turkish find/replace labels: "Match Case" read as "matchbox", and "Previous Match" / "Next Match" as sports matches (#1747, `lang.finder_matchCase`, `lang.finder_prev`, `lang.finder_next`)
 
 ### change
 
