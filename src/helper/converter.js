@@ -290,7 +290,7 @@ export function toFontUnit(to, size) {
 	} else if (from === 'pt') {
 		pxSize = Math.round(sizeNum * 1.333);
 	} else if (from === '%') {
-		pxSize = sizeNum / 100;
+		pxSize = Math.round((sizeNum / 100) * 16);
 	}
 
 	switch (to) {
