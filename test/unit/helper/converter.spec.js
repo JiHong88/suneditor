@@ -354,7 +354,10 @@ describe('converter helper', () => {
 			expect(converter.toFontUnit('px', '12pt')).toBe('16px');
 
 			// % to other units
-			expect(converter.toFontUnit('px', '100%')).toBe('1px');
+			expect(converter.toFontUnit('px', '100%')).toBe('16px');
+			expect(converter.toFontUnit('px', '120%')).toBe('19px');
+			expect(converter.toFontUnit('em', '150%')).toBe('1.50em');
+			expect(converter.toFontUnit('pt', '100%')).toBe('12pt');
 		});
 
 		it('should handle named font sizes', () => {

@@ -20,6 +20,7 @@
 - Fixed the file browser list: `nullMessage` not shown for an empty `result`, an empty or invalid response keeping or rebuilding the list, items without `name` failing to render, and a string `thumbnail` being ignored (`Browser`, `fileBrowser`)
 - Fixed toolbar inputs: intermediate IME values and the Safari IME confirmation Enter, toolbar DOM shown in the status bar on focus, a failed initialization disabling blur handling, and typed values lost or invalid values kept on blur (`toolbar`)
 - Fixed the font size input and buttons: the caret's size lost or applied at the wrong position, decimal `em` / `rem` / `vw` / `vh` sizes misread, `unitMap[unit].inc` ignored, the buttons stuck after the first click, and `showDefaultSizeLabel` not labeling numeric units (`fontSize`)
+- Fixed a pasted `%` font size becoming about 1px (`120%` is now `19px` instead of `1.2px`) (`converter.toFontUnit`)
 - Fixed the editor inside a shadow root: selection, typing and formatting in Chrome, and find/replace highlights in Firefox and Safari (`selection`, `finder`)
 - Fixed text typed after Backspace/Delete removed the last styled character getting that style back while the toolbar showed it off (#1731, `keydown`)
 - Fixed image options and editing: `showHeightInput: false` (#1729) and `percentageOnlySize` in the modal, `canResize: false` edits switching block/inline or dropping mirror/rotation, align options shown without `align` in `controls`, linked images loaded without a wrapper losing link attributes, and `linkEnableFileUpload` being ignored (`image`)
